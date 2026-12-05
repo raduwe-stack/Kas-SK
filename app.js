@@ -86,7 +86,7 @@
     return new Promise((resolve) => {
       const bd = document.createElement('div'); bd.className = 'backdrop dialog-bd';
       const dl = document.createElement('div'); dl.className = 'dialog';
-      dl.innerHTML = '<h4>' + esc(title) + '</h4><p>' + esc(msg) + '</p><div class="acts"><button class="btn btn-ghost btn-sm" data-r="0">Batal</button>' +
+      dl.innerHTML = '<h4>' + esc(title) + '</h4><p>' + esc(msg) + '</p><div class="acts"><button class="btn btn-ghost btn-sm" data-r="0">Tidak</button>' +
         '<button class="btn btn-sm ' + (danger ? 'btn-danger' : 'btn-primary') + '" data-r="1">' + esc(okLabel) + '</button></div>';
       document.body.append(bd, dl);
       const done = (v) => { bd.remove(); dl.remove(); resolve(v); };
@@ -172,11 +172,11 @@
   function renderLogin(msg) {
     destroyCharts();
     let pin = '';
-    app.innerHTML = '<div class="login"><div class="logo">' + esc(initials(cafe())) + '</div><h1>Kas ' + esc(cafe()) + '</h1>' +
+    app.innerHTML = '<div class="login"><img class="login-logo" src="icons/logo.png" alt="Logo ' + esc(cafe()) + '"><h1>Kas ' + esc(cafe()) + '</h1>' +
       '<div class="muted" style="margin-top:4px">Masukkan PIN untuk melanjutkan</div><div class="pin-dots" id="dots"></div>' +
       '<div class="err-msg" id="pinErr" style="min-height:18px">' + esc(msg || '') + '</div><div class="keypad">' +
       [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => '<button class="key" data-k="' + n + '">' + n + '</button>').join('') +
-      '<button class="key fn" data-k="del">Hapus</button><button class="key" data-k="0">0</button><button class="key fn" data-k="ok" style="color:var(--primary);font-weight:800">Masuk</button></div></div>';
+      '<button class="key fn" data-k="del">Hapus</button><button class="key" data-k="0">0</button><button class="key fn" data-k="ok">Masuk</button></div></div>';
     const dots = $('#dots');
     const draw = () => { dots.innerHTML = Array.from({ length: Math.max(6, pin.length) }, (_, i) => '<i class="' + (i < pin.length ? 'f' : '') + '"></i>').join(''); };
     draw();
@@ -313,7 +313,7 @@
   function renderKasir() {
     destroyCharts();
     const sh = S.master.shift;
-    app.innerHTML = '<div class="topbar"><div><div class="sub">' + esc(dayLabel(todayStr())) + '</div><h1>Halo' + (S.name ? ', ' + esc(S.name) : '') + ' 👋</h1></div>' +
+    app.innerHTML = '<div class="topbar"><div class="tb-brand"><img class="tb-logo" src="icons/logo.png" alt=""><div><div class="sub">' + esc(dayLabel(todayStr())) + '</div><h1>Halo' + (S.name ? ', ' + esc(S.name) : '') + ' 👋</h1></div></div>' +
       '<div style="display:flex;gap:8px"><button class="icon-btn" id="kSync">' + I.sync + '<span class="badge-dot q-badge hidden">0</span></button><button class="icon-btn" id="kOut">' + I.out + '</button></div></div>' +
       '<div id="kView"></div>' +
       (sh ? '<nav class="nav"><div class="nav-inner k4">' + [['jual', I.cart, 'Jual'], ['kas', I.wallet, 'Kas Kecil'], ['jatah', I.cup, 'Jatah'], ['tutup', I.lock, 'Tutup Shift']]
@@ -379,7 +379,7 @@
     go.onclick = async (e) => {
       const why = $('#cxWhy', m.el).value.trim();
       if (why.length < 3) { $('#cxWhy', m.el).classList.add('err'); return toast('Tulis alasan pembatalan', 'err'); }
-      if (!await confirmBox('Batalkan transaksi?', r.nama + ' akan dihapus dari catatan shift ini.', 'Batalkan', true)) return;
+      if (!await confirmBox('Yakin batalkan transaksi ini?', r.nama + ' akan dihapus dari catatan shift ini.', 'Iya', true)) return;
       busy(e.currentTarget, true, 'Membatalkan…');
       try { await api('cancelTx', { id: r.id, alasan: why }); toast('Transaksi dibatalkan', 'ok'); $$('.sheet,.backdrop').forEach((x) => x.remove()); document.body.style.overflow = ''; loadKasir(); }
       catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
@@ -554,7 +554,7 @@
   }
   const navBtn = (id, ic, label) => '<button class="nav-btn" data-tab="' + id + '">' + ic + '<span>' + label + '</span></button>';
   function topbar(title, sub) {
-    $('#top').innerHTML = '<div class="topbar"><div><div class="sub">' + esc(sub || '') + '</div><h1>' + esc(title) + '</h1></div><button class="icon-btn" id="tSync">' + I.sync + '<span class="badge-dot q-badge hidden">0</span></button></div>';
+    $('#top').innerHTML = '<div class="topbar"><div class="tb-brand"><img class="tb-logo" src="icons/logo.png" alt=""><div><div class="sub">' + esc(sub || '') + '</div><h1>' + esc(title) + '</h1></div></div><button class="icon-btn" id="tSync">' + I.sync + '<span class="badge-dot q-badge hidden">0</span></button></div>';
     updateBadge();
     $('#tSync').onclick = async (e) => { const b = e.currentTarget; b.style.animation = 'spin 1s linear infinite'; await flush(); invalidate(); await reloadMaster(); await showTab(S.tab, true); b.style.animation = ''; };
   }
@@ -737,7 +737,7 @@
   function openAdd(tab) {
     tab = tab || LS.get('addTab', 'jual'); LS.set('addTab', tab);
     if (tab !== 'jual') return openForm(tab === 'in' ? 'pemasukan' : 'pengeluaran', null);
-    const m = openSheet(addSeg('jual') + posHTML('o', true) + '<div class="hidden" id="oCart" style="position:sticky;bottom:calc(-22px - var(--safe-b));margin:14px -18px calc(-22px - var(--safe-b));padding:0 0 calc(12px + var(--safe-b));background:linear-gradient(rgba(255,255,255,0),#fff 24px)"></div>');
+    const m = openSheet(addSeg('jual') + posHTML('o', true) + '<div class="hidden" id="oCart" style="position:sticky;bottom:calc(-22px - var(--safe-b));margin:14px -18px calc(-22px - var(--safe-b));padding:0 0 calc(12px + var(--safe-b));background:linear-gradient(rgba(251,249,232,0),var(--bg) 24px)"></div>');
     bindSeg(m);
     mountPOS(m.el, { cart: S.cart, cartHost: $('#oCart', m.el), prefix: 'o', mode: 'sale', onSave: async (items, total, d) => {
       const data = { id: newId(), items, metode: S.metode }; if (d && d !== todayStr()) data.tanggal = d;
@@ -812,7 +812,7 @@
   }
 
   /* ---------------- Laporan ---------------- */
-  const PALETTE = ['#6366f1', '#06b6d4', '#8b5cf6', '#f59e0b', '#10b981', '#f43f5e', '#0ea5e9', '#a855f7', '#84cc16', '#64748b'];
+  const PALETTE = ['#06413D', '#9BC53D', '#E0533A', '#E8A21F', '#13695E', '#C27C4E', '#5E8C61', '#D6F35B', '#7A6F9B', '#8E9C95'];
   function destroyCharts() { S.charts.forEach((c) => { try { c.destroy(); } catch (e) { /* */ } }); S.charts = []; }
   async function viewReport() {
     topbar('Laporan', 'Laba rugi, HPP & stok');
@@ -855,15 +855,15 @@
     const leg = $('#cLeg');
     if (leg) leg.innerHTML = opex.map(([k, v], i) => '<span><i class="dot" style="background:' + PALETTE[i % PALETTE.length] + '"></i>' + esc(k) + ' ' + rpShort(v) + '</span>').join('');
     if (!window.Chart) { $$('.chart-box').forEach((b) => { b.innerHTML = '<div class="empty">Grafik butuh koneksi internet saat pertama dibuka.</div>'; }); return; }
-    const C = window.Chart; C.defaults.font.family = getComputedStyle(document.body).fontFamily; C.defaults.color = '#94a3b8';
+    const C = window.Chart; C.defaults.font.family = getComputedStyle(document.body).fontFamily; C.defaults.color = '#8E9C95';
     const last = new Date(+month.slice(0, 4), +month.slice(5, 7), 0).getDate();
     const keys = Array.from({ length: last }, (_, i) => month + '-' + pad(i + 1));
     const s = summarize(rows, month + '-01', month + '-' + pad(last));
     S.charts.push(new C($('#cTrend'), { type: 'bar', data: { labels: keys.map((k) => String(+k.slice(8))), datasets: [
-      { label: 'Pemasukan', data: keys.map((k) => (s.byDay[k] || {}).in || 0), backgroundColor: '#10b981', borderRadius: 5, maxBarThickness: 14 },
-      { label: 'Pengeluaran', data: keys.map((k) => (s.byDay[k] || {}).out || 0), backgroundColor: '#f43f5e', borderRadius: 5, maxBarThickness: 14 }] },
+      { label: 'Pemasukan', data: keys.map((k) => (s.byDay[k] || {}).in || 0), backgroundColor: '#06413D', borderRadius: 5, maxBarThickness: 14 },
+      { label: 'Pengeluaran', data: keys.map((k) => (s.byDay[k] || {}).out || 0), backgroundColor: '#E0533A', borderRadius: 5, maxBarThickness: 14 }] },
       options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => ' ' + c.dataset.label + ': ' + rp(c.parsed.y) } } }, scales: { x: { grid: { display: false } }, y: { ticks: { callback: (v) => rpShort(v) }, grid: { color: '#f1f5f9' } } } } }));
-    if (opex.length) S.charts.push(new C($('#cPie'), { type: 'doughnut', data: { labels: opex.map((x) => x[0]), datasets: [{ data: opex.map((x) => x[1]), backgroundColor: opex.map((_, i) => PALETTE[i % PALETTE.length]), borderWidth: 3, borderColor: '#fff' }] },
+    if (opex.length) S.charts.push(new C($('#cPie'), { type: 'doughnut', data: { labels: opex.map((x) => x[0]), datasets: [{ data: opex.map((x) => x[1]), backgroundColor: opex.map((_, i) => PALETTE[i % PALETTE.length]), borderWidth: 3, borderColor: '#FFFFFB' }] },
       options: { maintainAspectRatio: false, cutout: '66%', plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => ' ' + c.label + ': ' + rp(c.parsed) } } } } }));
   }
   async function openRekap(year) {

@@ -1,13 +1,13 @@
 {
-  "name": "Kas Cafe",
-  "short_name": "Kas Cafe",
+  "name": "Kas Setia Kawan",
+  "short_name": "Setia Kawan",
   "description": "Catat pemasukan & pengeluaran cafe langsung dari HP",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#f7f8fc",
-  "theme_color": "#6366f1",
+  "background_color": "#FBF9E8",
+  "theme_color": "#06413D",
   "lang": "id",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
