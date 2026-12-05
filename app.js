@@ -328,6 +328,12 @@
   function kasirNoShift() {
     const last = LS.get('lastClose', null);
     const set = S.master.settings;
+    if (S.master.closedToday) {
+      $('#kView').innerHTML = '<div class="screen"><div class="card big-cta"><div class="ic">🌙</div><h2 style="margin:4px 0 0">Shift hari ini sudah ditutup</h2>' +
+        '<div class="muted">Ditutup pukul ' + esc(S.master.closedToday) + '. Shift hanya sekali sehari.' + (last && last.tanggal === todayStr() ? '<br>Setoran untuk owner: <b class="num">' + rp(last.setoran) + '</b>' : '') + '</div>' +
+        '<div class="faint" style="font-size:12.5px">Kalau memang perlu buka lagi, minta owner membuka shift tambahan, lalu tekan tombol sinkron di atas.</div></div></div>';
+      return;
+    }
     $('#kView').innerHTML = '<div class="screen">' +
       (last && last.tanggal === todayStr() ? '<div class="card" style="margin-bottom:14px"><b>Shift hari ini sudah ditutup ✓</b><div class="muted" style="font-size:13.5px;margin-top:6px">Setoran untuk owner: <b class="num">' + rp(last.setoran) + '</b> · QRIS ' + rp(last.qris) + (last.selisih ? ' · selisih <span class="' + (last.selisih > 0 ? 'up' : 'down') + '">' + rp(last.selisih) + '</span>' : '') + '</div></div>' : '') +
       '<div class="card big-cta"><div class="ic">☀️</div><h2 style="margin:4px 0 0">Buka shift</h2><div class="muted">Pastikan uang modal di laci <b>' + rp(set.modalLaci) + '</b> sebelum mulai berjualan.</div>' +
@@ -351,7 +357,7 @@
   }
   function kasirJual() {
     $('#kView').innerHTML = '<div class="screen" style="padding-bottom:calc(var(--safe-b) + 340px)">' +
-      '<button class="card" id="kToday" style="width:100%;text-align:left;display:flex;gap:12px;align-items:center;margin-bottom:14px"><div style="flex:1"><div class="muted" style="font-size:12px">Penjualan shift ini</div><div id="kTotal" class="num" style="font-size:20px;font-weight:800">—</div><div class="faint num" id="kSplit" style="font-size:12.5px">Memuat…</div></div><span class="link">Detail ›</span></button>' +
+      '<button class="card" id="kToday" style="width:100%;text-align:left;display:flex;gap:12px;align-items:center;margin-bottom:14px"><div style="flex:1"><div class="muted" style="font-size:12px">Penjualan shift ini</div><div id="kTotal" class="num" style="font-size:20px;font-weight:800">—</div><div class="faint num" id="kSplit" style="font-size:12.5px">Memuat…</div></div><span class="link">Detail / batal ›</span></button>' +
       posHTML('k', false) + '</div><div class="cart hidden" id="cart" style="bottom:calc(var(--nav-h) + var(--safe-b) + 6px)"></div>';
     $('#kToday').onclick = showSalesToday;
     mountPOS($('#kView'), { cart: S.cart, cartHost: $('#cart'), prefix: 'k', mode: 'sale', onSave: async (items, total) => {
@@ -362,11 +368,29 @@
     } });
     loadKasir();
   }
+  function openKasirTx(r) {
+    if (!r) return;
+    const L = (k, v) => v ? line(k, esc(v)) : '';
+    const m = openSheet('<h3>' + esc(r.jenis) + '</h3><div class="num ' + (r.masuk ? 'up' : 'down') + '" style="font-size:28px;font-weight:800;margin-bottom:10px">' + (r.masuk ? rp(r.masuk) : r.keluar ? '−' + rp(r.keluar) : 'Rp 0') + '</div>' +
+      L('Nama', r.nama + (r.jumlah > 1 ? ' ×' + num(r.jumlah) : '')) + L('Metode', r.metode) + L('Jam', r.jam) + L('Keterangan', r.ket) +
+      (S.master.shift ? '<div class="field" style="margin-top:16px"><label>Alasan pembatalan (wajib)</label><input class="input" id="cxWhy" maxlength="200" placeholder="Contoh: salah pilih menu"></div><button class="btn btn-danger" id="cxGo">Batalkan transaksi ini</button>' +
+        '<p class="faint" style="font-size:12.5px;text-align:center;margin-top:8px">Pembatalan tercatat beserta alasannya dan bisa dilihat owner.</p>' : '<p class="faint" style="font-size:12.5px;text-align:center">Shift sudah ditutup. Pembatalan hanya bisa dilakukan owner.</p>'));
+    const go = $('#cxGo', m.el); if (!go) return;
+    go.onclick = async (e) => {
+      const why = $('#cxWhy', m.el).value.trim();
+      if (why.length < 3) { $('#cxWhy', m.el).classList.add('err'); return toast('Tulis alasan pembatalan', 'err'); }
+      if (!await confirmBox('Batalkan transaksi?', r.nama + ' akan dihapus dari catatan shift ini.', 'Batalkan', true)) return;
+      busy(e.currentTarget, true, 'Membatalkan…');
+      try { await api('cancelTx', { id: r.id, alasan: why }); toast('Transaksi dibatalkan', 'ok'); $$('.sheet,.backdrop').forEach((x) => x.remove()); document.body.style.overflow = ''; loadKasir(); }
+      catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
+    };
+  }
   function showSalesToday() {
     const r = S.kt, pend = getQueue().filter((q) => q.action === 'addSale').length;
     openSheet('<h3>Penjualan shift ini</h3>' + (r ? '<div class="grid2" style="margin-bottom:14px"><div class="card stat"><div class="k">💵 Cash</div><div class="v num">' + rp(r.cash) + '</div></div><div class="card stat"><div class="k">📱 QRIS</div><div class="v num">' + rp(r.qris) + '</div></div></div>' +
       (pend ? '<div class="alert">⏳ ' + pend + ' penjualan belum terkirim (belum masuk hitungan)</div>' : '') +
-      '<div class="card" style="padding:4px 12px">' + (r.sales.length ? r.sales.map(txRow).join('') : '<div class="empty">Belum ada penjualan</div>') + '</div>' : '<div class="empty">Data belum termuat.</div>'));
+      '<p class="faint" style="font-size:12.5px;margin:0 2px 8px">Salah input? Ketuk transaksinya untuk membatalkan.</p><div class="card" style="padding:4px 12px" id="stList">' + (r.sales.length ? r.sales.map(txRow).join('') : '<div class="empty">Belum ada penjualan</div>') + '</div>' : '<div class="empty">Data belum termuat.</div>'));
+    const l = $('#stList'); if (l) l.onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) openKasirTx(r.sales.find((x) => x.id === b.dataset.id)); };
   }
 
   /* ----- Kas kecil (kasir) ----- */
@@ -432,6 +456,7 @@
   function drawPettyList() {
     const l = (S.kt && S.kt.petty) || [];
     $('#kkList').innerHTML = l.length ? l.map(txRow).join('') : '<div class="empty">Belum ada belanja</div>';
+    $('#kkList').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) openKasirTx(l.find((x) => x.id === b.dataset.id)); };
     const kk = $('#kkSaldo'); if (kk && S.kt) kk.textContent = rp(S.kt.saldoKasKecil);
   }
 
@@ -455,7 +480,8 @@
   }
   function drawJatahList() {
     const l = (S.kt && S.kt.jatah) || [];
-    $('#jList').innerHTML = l.length ? l.map((t) => '<div class="tx"><span class="ic out">' + esc(initials(t.ket.replace('Jatah: ', ''))) + '</span><span class="mid"><span class="t" style="display:block">' + esc(t.nama) + (t.jumlah > 1 ? ' ×' + t.jumlah : '') + '</span><span class="s">' + esc(t.ket) + ' · ' + esc(t.jam) + '</span></span><span class="amt faint">Rp 0</span></div>').join('') : '<div class="empty">Belum ada jatah</div>';
+    $('#jList').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) openKasirTx(l.find((x) => x.id === b.dataset.id)); };
+    $('#jList').innerHTML = l.length ? l.map((t) => '<button class="tx" data-id="' + esc(t.id) + '"><span class="ic out">' + esc(initials(t.ket.replace('Jatah: ', ''))) + '</span><span class="mid"><span class="t" style="display:block">' + esc(t.nama) + (t.jumlah > 1 ? ' ×' + t.jumlah : '') + '</span><span class="s">' + esc(t.ket) + ' · ' + esc(t.jam) + '</span></span><span class="amt faint">Rp 0</span></button>').join('') : '<div class="empty">Belum ada jatah</div>';
   }
 
   /* ----- Tutup shift ----- */
@@ -504,7 +530,7 @@
           const pec = {}; P.forEach((x) => { if (cnt[x]) pec[x] = cnt[x]; });
           const res = await api('closeShift', { pecahan: pec, catatan: ket, shiftId: S.master.shift.id });
           LS.del('denom'); LS.set('lastClose', { tanggal: todayStr(), setoran: res.setoran, qris: res.qris, selisih: res.selisih });
-          S.master.shift = null; LS.set('master', S.master); S.ktab = 'jual';
+          S.master.shift = null; S.master.closedToday = new Date().toTimeString().slice(0, 5); LS.set('master', S.master); S.ktab = 'jual';
           renderKasir();
           openSheet('<h3>Shift ditutup ✓</h3><div class="card hero" style="padding:18px;margin-bottom:12px"><div class="label">Serahkan setoran ke owner</div><div class="big num">' + rp(res.setoran) + '</div><div class="label">Sisakan ' + rp(res.modal) + ' di laci untuk besok</div></div>' +
             '<div class="card"><div style="display:flex;justify-content:space-between"><span class="muted">Penjualan Cash</span><b class="num">' + rp(res.cash) + '</b></div><div style="display:flex;justify-content:space-between;margin-top:6px"><span class="muted">Penjualan QRIS</span><b class="num">' + rp(res.qris) + '</b></div>' +
@@ -887,7 +913,14 @@
   }
 
   async function openShifts() {
-    const m = openSheet('<h3>Shift & setoran</h3><div id="shBody">' + skeleton(3) + '</div>');
+    const m = openSheet('<h3>Shift & setoran</h3>' + (!S.master.shift ? '<button class="btn btn-ghost btn-sm" id="shExtra" style="margin-bottom:12px">+ Buka shift tambahan hari ini</button>' : '') + '<div id="shBody">' + skeleton(3) + '</div>');
+    const ex = $('#shExtra', m.el);
+    if (ex) ex.onclick = async () => {
+      if (!await confirmBox('Buka shift tambahan?', 'Kasir bisa berjualan lagi setelah menekan tombol sinkron di aplikasinya. Gunakan hanya bila memang perlu.', 'Buka shift')) return;
+      busy(ex, true);
+      try { const r = await api('openShift', { force: true }); S.master.shift = r.shift; LS.set('master', S.master); ex.remove(); toast('Shift tambahan dibuka', 'ok'); load(); }
+      catch (e2) { busy(ex, false); toast(e2.message, 'err'); }
+    };
     const load = async () => {
       try {
         const r = await api('shifts', { limit: 40 });
@@ -895,7 +928,8 @@
         $('#shBody', m.el).innerHTML = r.shifts.length ? r.shifts.map((x) => '<div class="card" style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center"><b>' + esc(dayLabel(x.tanggal)) + '</b>' + st(x) + '</div>' +
           '<div class="faint" style="font-size:12.5px;margin:4px 0 8px">' + esc(x.kasir) + ' · ' + esc((x.dibuka || '').slice(11)) + (x.ditutup ? '–' + esc(x.ditutup.slice(11)) : '') + '</div>' +
           line('Penjualan Cash / QRIS', rp(x.cash) + ' / ' + rp(x.qris)) + (x.status !== 'Buka' ? line('Uang seharusnya → dihitung', rp(x.seharusnya) + ' → ' + rp(x.dihitung)) + line('Selisih', x.selisih ? rp(x.selisih) : 'Pas', x.selisih < 0 ? 'down' : x.selisih > 0 ? 'up' : '') + line('Setoran', rp(x.setoran)) : '') +
-          (x.catatan ? '<div class="faint" style="font-size:12.5px;margin-top:8px">📝 ' + esc(x.catatan) + '</div>' : '') + (x.pecahan ? '<div class="faint" style="font-size:11.5px;margin-top:4px">Pecahan: ' + esc(x.pecahan) + '</div>' : '') +
+          (x.catatan ? '<div class="faint" style="font-size:12.5px;margin-top:8px">📝 ' + esc(x.catatan) + '</div>' : '') +
+          (x.batal ? '<details style="margin-top:8px"><summary class="down" style="font-size:12.5px;font-weight:700;cursor:pointer">' + x.batal.n + ' pembatalan · ' + rp(x.batal.nominal) + '</summary><div class="faint" style="font-size:12px;margin-top:4px">' + x.batal.detail.map(esc).join('<br>') + '</div></details>' : '') + (x.pecahan ? '<div class="faint" style="font-size:11.5px;margin-top:4px">Pecahan: ' + esc(x.pecahan) + '</div>' : '') +
           (x.status === 'Ditutup' ? '<button class="btn btn-primary btn-sm" style="margin-top:12px" data-terima="' + esc(x.id) + '" data-n="' + x.setoran + '">Terima setoran ' + rp(x.setoran) + '</button>' : '') + '</div>').join('') : '<div class="empty">Belum ada shift</div>';
       } catch (e) { $('#shBody', m.el).innerHTML = errBox(e, load); }
     };
