@@ -885,6 +885,7 @@
       '<div class="section-title" style="margin-top:6px"><h2>Operasional</h2></div><div class="card" style="padding:2px 16px">' +
       row('shift', '💰 Shift & setoran', (S.master.pendingDeposits || 0) + ' setoran menunggu diterima') +
       row('kas', '👛 Kas kecil', 'Saldo ' + rp((S.master.saldo && S.master.saldo.akun['Kas Kecil']) || 0) + ' dari ' + rp(set.saldoKasKecil)) +
+      row('stokbb', '🧺 Stok bahan baku', 'Sisa saat ini = masuk − terpakai resep') +
       row('stok', '📦 Stok opname', 'Akhir bulan, per bahan') + '</div>' +
       '<div class="section-title"><h2>Data master</h2></div><div class="card" style="padding:2px 16px">' +
       row('menu', '☕ Menu & harga', (S.master.menu || []).length + ' menu') + row('hpp', '🧪 HPP & resep', 'Takaran diubah di sheet Master Resep') +
@@ -893,13 +894,16 @@
       '<div class="section-title"><h2>Keamanan & data</h2></div><div class="card" style="padding:2px 16px">' +
       row('backup', '🗂️ Cadangan data', 'Salinan harian otomatis + Excel bulanan ke email') +
       row('sync', '📤 Kirim transaksi tertunda', q ? q + ' menunggu' : 'Semua terkirim') +
-      row('pinOwner', '🔐 Ganti PIN owner', '') + row('pinKasir', '👤 Ganti PIN kasir', 'Semua HP kasir akan keluar otomatis') + row('logout', '🚪 Keluar dari HP ini', '') + '</div></div>';
+      row('pinOwner', '🔐 Ganti PIN owner', '') + row('pinKasir', '👤 Ganti PIN kasir', 'Semua HP kasir akan keluar otomatis') + row('logout', '🚪 Keluar dari HP ini', '') + '</div>' +
+      '<div class="section-title"><h2>Tentang</h2></div><div class="card" style="padding:2px 16px">' + row('versi', 'ℹ️ Riwayat versi', 'Versi ' + VERSI[0].v) + '</div></div>';
     $('#view').onclick = async (e) => {
       const b = e.target.closest('[data-set]'); if (!b) return;
       const k = b.dataset.set;
       if (k === 'shift') return openShifts();
       if (k === 'kas') return openKasKecil();
+      if (k === 'stokbb') return openStokBahan();
       if (k === 'stok') return openStock();
+      if (k === 'versi') return openVersi();
       if (k === 'menu') return editMenu();
       if (k === 'hpp') return openHpp();
       if (k === 'usaha') return editSettings();
@@ -966,6 +970,37 @@
       } catch (e) { $('#kkBody', m.el).innerHTML = errBox(e, load); }
     };
     load();
+  }
+
+  /* ===== Versi 2: stok bahan baku saat ini ===== */
+  async function openStokBahan() {
+    const m = openSheet('<h3>Stok bahan baku</h3><div id="sbBody">' + skeleton(2) + '</div>');
+    try {
+      const r = await api('stokBahan');
+      const minus = r.items.filter((b) => b.stok < 0), kosong = r.items.filter((b) => b.stok === 0 && (b.masuk || b.jual || b.jatah));
+      $('#sbBody', m.el).innerHTML = '<p class="faint" style="font-size:12.5px;margin-top:-4px">Stok = stok awal + bahan baku masuk − terpakai (resep × penjualan & jatah karyawan). Stok awal diambil dari hasil stok opname terakhir; bila belum pernah opname, dihitung dari 0. Data per ' + esc(r.waktu) + '.</p>' +
+        '<div class="card" style="display:flex;justify-content:space-between;margin-bottom:12px"><b>Nilai stok (harga terakhir)</b><b class="num">' + rp(r.nilai) + '</b></div>' +
+        (minus.length ? '<div class="alert red" style="margin-bottom:12px">⚠️ ' + minus.length + ' bahan stoknya minus. Periksa apakah belanja sudah dicatat dengan nama & satuan yang sama dengan Master Bahan, atau takaran di Master Resep.</div>' : '') +
+        (kosong.length ? '<div class="alert" style="margin-bottom:12px">📭 Habis: ' + kosong.map((b) => esc(b.bahan)).join(', ') + '</div>' : '') +
+        (r.items.length ? '<input class="input" id="sbQ" placeholder="Cari bahan…" style="margin-bottom:10px">' +
+        '<div class="scroll-x"><table class="tbl" style="min-width:480px"><thead><tr><th>Bahan</th><th class="r">Awal</th><th class="r">Masuk</th><th class="r">Terpakai</th><th class="r">Stok</th></tr></thead><tbody>' +
+        r.items.map((b) => '<tr data-n="' + esc(b.bahan.toLowerCase()) + '"><td><b>' + esc(b.bahan) + '</b><br><span class="faint" style="font-size:11px">' + esc(b.satuan) + (b.sejak ? ' · opname ' + esc(b.sejak) : '') + '</span></td>' +
+          '<td class="r num">' + num(b.awal) + '</td><td class="r num">' + num(b.masuk) + '</td><td class="r num">' + num(b.jual + b.jatah) + (b.jatah ? '<br><span class="faint" style="font-size:11px">jatah ' + num(b.jatah) + '</span>' : '') + '</td>' +
+          '<td class="r num"><b class="' + (b.stok < 0 ? 'down' : '') + '">' + num(b.stok) + '</b><br><span class="faint" style="font-size:11px">' + rp(Math.max(b.stok, 0) * b.harga) + '</span></td></tr>').join('') +
+        '</tbody></table></div>' : '<p class="faint">Belum ada bahan di sheet Master Bahan.</p>');
+      const q = $('#sbQ', m.el);
+      if (q) q.oninput = () => { const v = q.value.trim().toLowerCase(); $$('tr[data-n]', m.el).forEach((tr) => { tr.style.display = !v || tr.dataset.n.includes(v) ? '' : 'none'; }); };
+    } catch (e) { $('#sbBody', m.el).innerHTML = errBox(e, () => { m.close(); openStokBahan(); }); }
+  }
+  /* ===== Riwayat versi (terbaru di atas) ===== */
+  const VERSI = [
+    { v: '2.0', tgl: 'Desember 2026', judul: 'Stok bahan baku', isi: ['Menu baru Lainnya → Stok bahan baku untuk melihat sisa stok setiap bahan secara langsung', 'Rumus stok: bahan baku masuk dikurangi pemakaian dari penjualan menu sesuai resep (termasuk jatah karyawan)', 'Stok awal mengikuti hasil stok opname terakhir, dilengkapi nilai stok, pencarian bahan, serta peringatan stok minus dan bahan habis'] },
+    { v: '1.0', tgl: '', judul: 'Pencatatan kas cafe', isi: ['Penjualan Cash & QRIS per menu, kas kecil, jatah karyawan, serta buka/tutup shift kasir', 'Laporan laba rugi, HPP per menu, rekap cost center, dan stok opname bulanan', 'Peran owner dan kasir dengan PIN, cadangan data harian otomatis'] }
+  ];
+  function openVersi() {
+    openSheet('<h3>Riwayat versi</h3><p class="faint" style="font-size:12.5px;margin-top:-4px">Kas ' + esc(cafe()) + ' · versi saat ini ' + VERSI[0].v + '</p>' +
+      VERSI.map((x, i) => '<div class="card" style="margin-bottom:10px' + (i ? '' : ';border-color:var(--green)') + '"><b>Versi ' + esc(x.v) + '</b> · ' + esc(x.judul) + (x.tgl ? ' <span class="faint">(' + esc(x.tgl) + ')</span>' : '') +
+        '<ul style="margin:6px 0 0;padding-left:18px;font-size:13px">' + x.isi.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul></div>').join(''));
   }
 
   async function openStock(periode) {
