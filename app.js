@@ -245,7 +245,8 @@
         const r = await api('login', { pin });
         Object.assign(S, { token: r.token, role: r.role, exp: r.exp });
         LS.set('token', r.token); LS.set('role', r.role); LS.set('exp', r.exp);
-        if (r.role === 'kasir' && !S.name) askName(start); else start();
+        if (r.nama) { S.name = r.nama; LS.set('name', r.nama); }
+        if (r.role === 'kasir' && !r.nama && !S.name) askName(start); else start();
       } catch (e) { pin = ''; draw(); dots.classList.remove('shake'); void dots.offsetWidth; dots.classList.add('shake'); $('#pinErr').textContent = e.message; }
     };
     $('.keypad').addEventListener('click', (e) => {
@@ -906,6 +907,7 @@
     $('#view').innerHTML = '<div class="screen"><div class="row2" style="align-items:end"><div class="field" style="margin:0"><label>Bulan</label><input type="month" class="input" id="rMonth" value="' + S.month + '" max="' + todayStr().slice(0, 7) + '"></div><button class="btn btn-ghost" id="rRekap" style="height:50px">Rekap tahunan</button></div><div id="rBody" style="margin-top:14px">' + skeleton(4) + '</div></div>';
     $('#rMonth').onchange = (e) => { S.month = e.target.value || S.month; destroyCharts(); viewReport(); };
     $('#rRekap').onclick = () => openRekap(S.month.slice(0, 4));
+    if ($('#rBody')) { const pb = document.createElement('button'); pb.className = 'btn btn-primary'; pb.style.marginTop = '12px'; pb.innerHTML = '📄 Unduh laporan PDF (A4)'; pb.onclick = () => openReportPdf(S.month); $('#rBody').before(pb); }
     let rep, rows;
     try { [rep, rows] = await Promise.all([api('report', { month: S.month }).then((x) => x.report), getRows(S.month + '-01', S.month + '-31')]); }
     catch (e) { if ($('#rBody')) $('#rBody').innerHTML = errBox(e, viewReport); return; }
@@ -976,12 +978,13 @@
       '<div class="section-title"><h2>Data master</h2></div><div class="card" style="padding:2px 16px">' +
       row('menu', '☕ Menu & harga', (S.master.menu || []).length + ' menu') + row('hpp', '🧪 HPP & resep', 'Lihat HPP & ubah takaran resep') +
       row('beli', '🧾 Riwayat pembelian', 'Per kategori · harga awal, akhir & rata-rata') +
+      row('pdf', '📄 Laporan bulanan (PDF)', 'Rekap 2 halaman kertas A4') +
       row('usaha', '⚙️ Pengaturan usaha', 'Modal laci, kas kecil, jatah, foto nota, target HPP') +
       row('reload', '🔄 Muat ulang data master', 'Setelah mengubah sheet Master…') + '</div>' +
       '<div class="section-title"><h2>Keamanan & data</h2></div><div class="card" style="padding:2px 16px">' +
       row('backup', '🗂️ Cadangan data', 'Salinan harian otomatis + Excel bulanan ke email') +
       row('sync', '📤 Kirim transaksi tertunda', q ? q + ' menunggu' : 'Semua terkirim') +
-      row('pinOwner', '🔐 Ganti PIN owner', '') + row('pinKasir', '👤 Ganti PIN kasir', 'Semua HP kasir akan keluar otomatis') + row('logout', '🚪 Keluar dari HP ini', '') + '</div>' +
+      row('pinOwner', '🔐 Ganti PIN owner', '') + row('users', '👥 User kasir', 'Nama & PIN masing-masing kasir') + row('logout', '🚪 Keluar dari HP ini', '') + '</div>' +
       '<div class="section-title"><h2>Tentang</h2></div><div class="card" style="padding:2px 16px">' + row('versi', 'ℹ️ Riwayat versi', 'Versi ' + VERSI[0].v) + '</div></div>';
     $('#view').onclick = async (e) => {
       const b = e.target.closest('[data-set]'); if (!b) return;
@@ -1000,6 +1003,8 @@
       if (k === 'sync') { if (!getQueue().length) return toast('Tidak ada transaksi tertunda', 'ok'); await flush(); return viewMore(); }
       if (k === 'pinOwner') return changePin('owner');
       if (k === 'pinKasir') return changePin('kasir');
+      if (k === 'users') return openUsers();
+      if (k === 'pdf') return openReportPdf(S.month || bizToday().slice(0, 7));
       if (k === 'logout') return logout();
     };
   }
@@ -1095,6 +1100,7 @@
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '2.4', tgl: 'Desember 2026', judul: 'User kasir & laporan bulanan PDF', isi: ['Owner bisa menambah dan mengubah user kasir (Lainnya → User kasir): tiap kasir punya nama & PIN sendiri, dan namanya tercatat otomatis di transaksi & shift', 'Kasir bisa dinonaktifkan; HP kasir tersebut langsung keluar', 'Laporan bulanan PDF kertas A4 (tab Laporan → Unduh laporan PDF, atau Lainnya → Laporan bulanan): ringkasan laba, grafik penjualan, menu terlaris, biaya, kas & shift, harga bahan, dan stok'] },
     { v: '2.3', tgl: 'Desember 2026', judul: 'Harga rata-rata tertimbang & riwayat pembelian', isi: ['Harga bahan baku diperbarui dengan rata-rata tertimbang: sisa stok harga lama digabung dengan pembelian baru, jadi HPP tidak langsung melonjak ke harga terbaru', 'Riwayat pembelian per kategori (Lainnya → Riwayat pembelian): total per kategori, dan tiap barang menampilkan harga awal, harga akhir, terendah, tertinggi, serta rata-rata', 'Perbaikan: daftar pilihan (item belanja, karyawan, bahan resep) sekarang muncul di semua HP'] },
     { v: '2.2', tgl: 'Desember 2026', judul: 'Resep bertingkat & isi ulang kas kecil fleksibel', isi: ['Produk jadi (mis. espresso) bisa dipakai sebagai bahan resep menu lain; HPP dan stok bahan baku dihitung berantai', 'Isi ulang kas kecil dengan nominal bebas sampai batas maksimal yang diatur owner, dengan tombol Isi penuh', 'Perbaikan: menu baru langsung tersimpan saat ditambahkan, dan ada peringatan bila menutup layar menu dengan perubahan belum disimpan'] },
     { v: '2.1', tgl: 'Desember 2026', judul: 'Tanggal shift, cek QRIS & ubah resep', isi: ['Penjualan setelah jam 12 malam tetap masuk tanggal buka shift, sehingga daftar penjualan kasir tidak hilang sampai shift ditutup', 'Tutup shift menampilkan penjualan Cash, QRIS, dan total, plus isian QRIS menurut aplikasi merchant untuk mengecek selisih QRIS', 'Owner bisa mengubah takaran resep langsung dari aplikasi (Lainnya → HPP & resep); HPP transaksi lama tidak ikut berubah'] },
@@ -1283,6 +1289,85 @@
       busy(e.currentTarget, true, 'Menyalin…');
       try { const r = await api('backupNow', {}, 90000); toast('Tersimpan: ' + r.file, 'ok', 4000); m.close(); } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
     };
+  }
+
+  /* ---------- User kasir ---------- */
+  function openUsers() {
+    const m = openSheet('<h3>User kasir</h3><p class="faint" style="font-size:12.5px;margin-top:-6px">Tiap kasir masuk dengan PIN sendiri, dan namanya tercatat otomatis di setiap transaksi & shift. Kasir yang dinonaktifkan langsung keluar dari HP-nya.</p><div id="uBody">' + skeleton(2) + '</div>');
+    const el = m.el;
+    const draw = (users) => {
+      const aktif = users.filter((u) => u.aktif).length;
+      $('#uBody', el).innerHTML = (users.length ? '<div class="card" style="padding:4px 14px">' + users.map((u) =>
+        '<div style="display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:0"><b style="' + (u.aktif ? '' : 'opacity:.5') + '">' + esc(u.nama) + '</b><div class="faint" style="font-size:12px">' + (u.aktif ? 'Aktif' : 'Nonaktif') + ' · dibuat ' + esc(u.dibuat.slice(0, 10)) + '</div></div>' +
+        '<button class="btn btn-ghost btn-sm" data-edit="' + esc(u.id) + '" style="width:auto;flex:none;padding:0 14px">Ubah</button><button class="toggle' + (u.aktif ? ' on' : '') + '" data-tog="' + esc(u.id) + '" aria-label="Aktif"></button></div>').join('') + '</div>' : '<div class="empty">Belum ada user kasir</div>') +
+        '<button class="btn btn-primary" id="uAdd" style="margin-top:14px">+ Tambah kasir</button>' +
+        (!aktif ? '<div class="alert" style="margin-top:12px">Selama belum ada user kasir aktif, PIN kasir lama masih bisa dipakai. Setelah kasir pertama ditambahkan, PIN lama otomatis tidak berlaku. <button class="link" id="uOld" style="background:none;border:0;padding:0">Ganti PIN kasir lama</button></div>' : '');
+      $('#uAdd', el).onclick = () => editUser(null, users, draw);
+      const old = $('#uOld', el); if (old) old.onclick = () => changePin('kasir');
+      $('#uBody', el).onclick = async (e) => {
+        const ed = e.target.closest('[data-edit]'); if (ed) return editUser(users.find((u) => u.id === ed.dataset.edit), users, draw);
+        const tg = e.target.closest('[data-tog]'); if (!tg) return;
+        const u = users.find((x) => x.id === tg.dataset.tog);
+        if (u.aktif && !await confirmBox('Nonaktifkan ' + u.nama + '?', u.nama + ' tidak bisa masuk lagi dan langsung keluar dari HP-nya. Riwayat transaksinya tetap tersimpan.', 'Nonaktifkan', true)) return;
+        tg.disabled = true;
+        try { const r = await api('saveKasirUser', { id: u.id, nama: u.nama, aktif: !u.aktif }); toast(u.nama + (u.aktif ? ' dinonaktifkan' : ' diaktifkan'), 'ok'); draw(r.users); } catch (ex) { tg.disabled = false; toast(ex.message, 'err'); }
+      };
+    };
+    api('kasirUsers').then((r) => draw(r.users)).catch((e) => { $('#uBody', el).innerHTML = errBox(e, () => { m.close(); openUsers(); }); });
+  }
+  function editUser(u, users, done) {
+    const m = openSheet('<h3>' + (u ? 'Ubah kasir' : 'Tambah kasir') + '</h3>' +
+      '<div class="field"><label>Nama kasir</label><input class="input" id="uNama" maxlength="30" placeholder="Contoh: Deri" value="' + esc(u ? u.nama : '') + '" autocomplete="off"></div>' +
+      '<div class="field"><label>' + (u ? 'PIN baru (kosongkan bila tidak diganti)' : 'PIN (6–12 angka)') + '</label><input class="input" id="uPin" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password"></div>' +
+      '<div class="field"><label>Ulangi PIN</label><input class="input" id="uPin2" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password"></div>' +
+      '<p class="faint" style="font-size:12px;margin:-4px 2px 12px">PIN tiap kasir harus berbeda, dan tidak boleh sama dengan PIN owner.' + (u ? ' Mengganti nama atau PIN membuat kasir ini keluar dari HP-nya dan perlu masuk lagi.' : '') + '</p>' +
+      '<div class="err-msg hidden" id="uErr" style="margin-bottom:10px"></div><button class="btn btn-primary" id="uSave">Simpan</button>');
+    const el = m.el, er = $('#uErr', el);
+    setTimeout(() => $('#uNama', el).focus(), 300);
+    $('#uSave', el).onclick = async (e) => {
+      const nama = $('#uNama', el).value.trim(), a = $('#uPin', el).value.trim(), b = $('#uPin2', el).value.trim();
+      er.classList.remove('hidden');
+      if (!nama) { er.textContent = 'Isi nama kasir'; return; }
+      if (users.some((x) => (!u || x.id !== u.id) && x.nama.toLowerCase() === nama.toLowerCase())) { er.textContent = 'Nama sudah dipakai kasir lain'; return; }
+      if (!u || a) { if (!/^\d{6,12}$/.test(a)) { er.textContent = 'PIN harus 6–12 angka'; return; } if (a !== b) { er.textContent = 'PIN tidak sama'; return; } }
+      busy(e.currentTarget, true);
+      try {
+        const r = await api('saveKasirUser', { id: u ? u.id : '', nama, pin: a });
+        toast(u ? 'Data ' + nama + ' tersimpan' : nama + ' ditambahkan. Masuk dengan PIN-nya di HP kasir.', 'ok', 3500); m.close(); done(r.users);
+      } catch (ex) { busy(e.currentTarget, false); er.textContent = ex.message; }
+    };
+  }
+
+  /* ---------- Laporan bulanan PDF (A4) ---------- */
+  async function openReportPdf(month) {
+    month = month || bizToday().slice(0, 7);
+    const v = document.createElement('div'); v.id = 'rptView';
+    v.innerHTML = '<div class="rpt-bar"><button class="rpt-back">← Kembali</button><b>Laporan ' + esc(window.KasLaporan ? KasLaporan.monthLabel(month) : month) + '</b><button class="rpt-print" disabled>Simpan PDF</button></div>' +
+      '<div class="rpt-hint">Tekan <b>Simpan PDF</b>, lalu pilih <b>Simpan sebagai PDF</b> dengan ukuran kertas <b>A4</b>.</div><div class="rpt-wrap"><div class="rpt-scale"><div style="color:#fff;text-align:center;padding:40px">Menyiapkan laporan…</div></div></div>';
+    document.body.append(v); document.body.style.overflow = 'hidden';
+    const close = () => { v.remove(); document.body.classList.remove('printing'); if (!$('.sheet')) document.body.style.overflow = ''; window.removeEventListener('resize', fit); };
+    const fit = () => {
+      const sc = $('.rpt-scale', v), pg = $('.rpt', v); if (!pg) return;
+      const w = 210 * 3.7795, k = Math.min(1, (window.innerWidth - 16) / w);
+      sc.style.transform = 'scale(' + k + ')'; sc.style.width = w + 'px'; sc.style.marginLeft = Math.max(8, (window.innerWidth - w * k) / 2) + 'px';
+      sc.style.height = (pg.offsetHeight * k) + 'px';
+    };
+    $('.rpt-back', v).onclick = close;
+    try {
+      if (!window.KasLaporan) throw new Error('Modul laporan belum termuat. Tutup lalu buka lagi aplikasinya.');
+      const d = await api('reportPdf', { month });
+      if (!document.body.contains(v)) return;
+      $('.rpt-scale', v).innerHTML = KasLaporan.build(d, { cafe: cafe(), logo: 'icons/logo.png' });
+      fit(); window.addEventListener('resize', fit);
+      const btn = $('.rpt-print', v); btn.disabled = false;
+      btn.onclick = () => {
+        const old = document.title; document.title = 'Laporan ' + cafe() + ' ' + KasLaporan.monthLabel(month);
+        document.body.classList.add('printing');
+        const after = () => { document.body.classList.remove('printing'); document.title = old; window.removeEventListener('afterprint', after); };
+        window.addEventListener('afterprint', after);
+        setTimeout(() => { window.print(); setTimeout(after, 1500); }, 60);
+      };
+    } catch (e) { $('.rpt-scale', v).innerHTML = '<div style="padding:30px 16px">' + errBox(e, () => { close(); openReportPdf(month); }) + '</div>'; $('.rpt-scale', v).style.transform = 'none'; }
   }
 
   function changePin(role) {

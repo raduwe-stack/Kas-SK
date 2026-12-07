@@ -435,3 +435,112 @@ details.more summary { color: var(--forest); }
 .pb-grid span { font-size: 11px; opacity: .65; }
 .pb-grid b { font-size: 13.5px; }
 .pb-grid small { font-size: 10.5px; opacity: .6; }
+
+/* ============ v2.4: laporan bulanan PDF (A4) ============ */
+.rpt, .rpt * { box-sizing: border-box; margin: 0; padding: 0; }
+.rpt { font-family: 'DM Sans', sans-serif; color: #0B2A26; font-size: 10.5px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rpt h1, .rpt h2, .rpt .big, .rpt .kpi b, .rpt .period b { font-family: 'Montserrat', sans-serif; }
+.rpt .page { width: 210mm; height: 297mm; padding: 13mm 13mm 11mm; background: #FBF9E8; position: relative; page-break-after: always; display: flex; flex-direction: column; gap: 9px; overflow: hidden; }
+.rpt .page:last-child { page-break-after: auto; }
+.rpt .draft { position: absolute; top: 4.5mm; right: 13mm; font-size: 8px; font-weight: 700; letter-spacing: .12em; color: #E0533A; border: 1px solid #E0533A; border-radius: 99px; padding: 2px 8px; }
+.rpt .hero { background: linear-gradient(140deg, #06413D 0%, #0A4F48 55%, #13695E 100%); color: #FEFEE2; border-radius: 20px; padding: 16px 20px 18px; display: grid; grid-template-columns: 1fr auto; gap: 14px 10px; position: relative; overflow: hidden; }
+.rpt .hero::after { content: ''; position: absolute; right: -60px; bottom: -90px; width: 230px; height: 230px; border-radius: 50%; border: 34px solid rgba(214, 243, 91, .14); }
+.rpt .brand { display: flex; gap: 10px; align-items: center; }
+.rpt .brand img { width: 42px; height: 42px; border-radius: 50%; background: #FEFEE2; padding: 2px; }
+.rpt .brand small, .rpt .period small, .rpt .hero-main small { font-size: 9px; opacity: .75; letter-spacing: .04em; display: block; }
+.rpt .brand h1 { font-size: 17px; font-weight: 800; letter-spacing: -.02em; }
+.rpt .period { text-align: right; }
+.rpt .period b { font-size: 15px; font-weight: 800; display: block; color: #D6F35B; }
+.rpt .hero-main { grid-column: 1 / -1; position: relative; z-index: 1; }
+.rpt .big { font-size: 34px; font-weight: 800; letter-spacing: -.03em; color: #D6F35B; line-height: 1.15; }
+.rpt .hero-sub { font-size: 10px; opacity: .9; margin-top: 2px; }
+.rpt .hero .chg.up { background: rgba(214, 243, 91, .2); color: #D6F35B; }
+.rpt .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.rpt .kpi { background: #FFFFFB; border: 1px solid #E9E6CF; border-radius: 14px; padding: 9px 11px; display: flex; flex-direction: column; gap: 2px; }
+.rpt .kpi span { font-size: 9px; color: #4A5E58; }
+.rpt .kpi b { font-size: 15px; font-weight: 800; letter-spacing: -.02em; }
+.rpt .kpi small { font-size: 8.5px; color: #8E9C95; }
+.rpt .card { background: #FFFFFB; border: 1px solid #E9E6CF; border-radius: 16px; padding: 11px 14px; }
+.rpt .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.rpt .grid2 > div:not(.card) { display: flex; flex-direction: column; gap: 9px; }
+.rpt .ch { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.rpt .ch h2 { font-size: 11.5px; font-weight: 800; }
+.rpt .ch span { font-size: 8.5px; color: #8E9C95; }
+.rpt .chg { font-size: 8.5px; font-weight: 700; padding: 1px 6px; border-radius: 99px; white-space: nowrap; }
+.rpt .chg.up { color: #138A5A; background: #E5F5E9; }
+.rpt .chg.dn { color: #E0533A; background: #FCEBE5; }
+.rpt .dn { color: #E0533A; }
+.rpt .donut { display: flex; gap: 14px; align-items: center; }
+.rpt .leg div { display: flex; align-items: center; gap: 6px; margin: 5px 0; font-size: 10px; color: #4A5E58; }
+.rpt .leg i { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+.rpt .leg b { margin-left: 6px; color: #0B2A26; }
+.rpt .note { font-size: 8.5px; color: #4A5E58; margin-top: 6px; line-height: 1.45; }
+.rpt .wds { display: flex; gap: 6px; align-items: flex-end; height: 104px; padding-top: 4px; }
+.rpt .wd { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; height: 100%; }
+.rpt .wd-b { flex: 1; width: 100%; display: flex; align-items: flex-end; }
+.rpt .wd-b div { width: 100%; border-radius: 5px 5px 2px 2px; }
+.rpt .wd span { font-size: 8.5px; color: #4A5E58; }
+.rpt .wd b { font-size: 8px; }
+.rpt table { width: 100%; border-collapse: collapse; }
+.rpt td, .rpt th { padding: 4.5px 4px; text-align: left; }
+.rpt .n { text-align: right; white-space: nowrap; }
+.rpt .lr td { border-bottom: 1px dashed #E9E6CF; font-size: 10.5px; }
+.rpt .lr td:last-child { color: #8E9C95; font-size: 9px; width: 50px; }
+.rpt .lr tr.b td, .rpt .lr tr.sub td { font-weight: 700; }
+.rpt .lr tr.sub td { background: #F4F2DC; }
+.rpt .lr tr.tot td { font-family: 'Montserrat'; font-weight: 800; font-size: 12.5px; background: #06413D; color: #D6F35B; border: 0; }
+.rpt .lr tr.tot td:first-child { border-radius: 9px 0 0 9px; }
+.rpt .lr tr.tot td:last-child { border-radius: 0 9px 9px 0; color: #FEFEE2; }
+.rpt .tb th { font-size: 8.5px; color: #8E9C95; font-weight: 600; border-bottom: 1px solid #E9E6CF; }
+.rpt .tb td { border-bottom: 1px dashed #E9E6CF; font-size: 10px; }
+.rpt .tb td:first-child { color: #8E9C95; width: 18px; }
+.rpt .tb.sm td:first-child { color: inherit; width: auto; }
+.rpt .tb small { color: #8E9C95; }
+.rpt .tb tbody tr:nth-child(-n+3) td:nth-child(2) { font-weight: 700; }
+.rpt .pill { font-size: 8.5px; font-weight: 700; padding: 1px 6px; border-radius: 99px; background: #E5F5E9; color: #138A5A; }
+.rpt .pill.warn { background: #FFF3D6; color: #B7791F; }
+.rpt .hb { margin: 5px 0 7px; }
+.rpt .hb-l { display: flex; justify-content: space-between; font-size: 10px; }
+.rpt .hb-t { height: 6px; background: #F1EFD9; border-radius: 99px; margin: 3px 0 2px; overflow: hidden; }
+.rpt .hb-t div { height: 100%; border-radius: 99px; }
+.rpt .hb-s { font-size: 8px; color: #8E9C95; }
+.rpt .kv { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed #E9E6CF; font-size: 10px; }
+.rpt .kv span { color: #4A5E58; }
+.rpt .kv.tot { border: 0; font-weight: 800; padding-top: 6px; }
+.rpt .kv.tot span { color: #0B2A26; }
+.rpt .notes { flex: 1; min-height: 60px; }
+.rpt .lines { height: calc(100% - 20px); background: repeating-linear-gradient(transparent 0 17px, #E9E6CF 17px 18px); }
+.rpt footer { margin-top: auto; font-size: 8px; color: #8E9C95; text-align: center; }
+.rpt .hl ul { padding-left: 14px; }
+.rpt .hl li { font-size: 10px; line-height: 1.5; margin: 3px 0; color: #4A5E58; }
+.rpt .hl li b { color: #0B2A26; }
+.rpt .hl { border-left: 4px solid #C3E43C; }
+
+.rpt .empty { font-size: 9.5px; color: #8E9C95; padding: 10px 0; text-align: center; }
+.rpt .chg.nt { color: #8E9C95; background: #F1EFD9; font-weight: 500; }
+.rpt .hero .chg.nt { background: rgba(254,254,226,.15); color: #FEFEE2; }
+.rpt .hero .chg.dn { background: rgba(224,83,58,.25); color: #FFD9CF; }
+/* tampilan layar: halaman A4 diperkecil agar muat di HP */
+#rptView { position: fixed; inset: 0; z-index: 300; background: #5b6b66; overflow: auto; -webkit-overflow-scrolling: touch; }
+#rptView .rpt-bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 8px; align-items: center; padding: calc(env(safe-area-inset-top) + 10px) 12px 10px; background: #06413D; color: #FEFEE2; }
+#rptView .rpt-bar b { flex: 1; font-family: var(--font-d); font-size: 14px; }
+#rptView .rpt-bar button { height: 38px; border-radius: 99px; border: 0; padding: 0 14px; font: inherit; font-weight: 700; font-size: 13px; }
+#rptView .rpt-back { background: rgba(255,255,255,.14); color: #FEFEE2; }
+#rptView .rpt-print { background: #D6F35B; color: #06413D; }
+#rptView .rpt-hint { color: #E9E6CF; font-size: 12px; text-align: center; padding: 8px 16px 0; }
+#rptView .rpt-wrap { padding: 12px 0 40px; }
+#rptView .rpt-scale { transform-origin: top left; }
+#rptView .rpt .page { margin: 0 auto 14px; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+@media print {
+  @page { size: A4 portrait; margin: 0; }
+  html, body { background: #fff !important; overflow: visible !important; height: auto !important; }
+  body.printing > *:not(#rptView) { display: none !important; }
+  body.printing::before, body.printing::after { display: none !important; }
+  #rptView { position: static; overflow: visible; background: none; }
+  #rptView .rpt-bar, #rptView .rpt-hint { display: none !important; }
+  #rptView .rpt-wrap { padding: 0; }
+  #rptView .rpt-scale { transform: none !important; width: auto !important; height: auto !important; }
+  #rptView .rpt .page { margin: 0; box-shadow: none; }
+}
+.rpt .page > * { flex-shrink: 0; }
+.rpt .page > .notes { flex: 1 1 auto; flex-shrink: 1; }
