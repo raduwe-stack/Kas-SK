@@ -85,14 +85,66 @@
       sh.classList.add('closing'); bd.classList.add('closing');
       setTimeout(() => { sh.remove(); bd.remove(); if (!$('.sheet')) document.body.style.overflow = ''; if (opts.onClose) opts.onClose(); }, 220);
     };
-    bd.addEventListener('click', async () => { if (opts.beforeClose && !(await opts.beforeClose())) return; close(); });
+    bd.addEventListener('click', async () => { if (opts.beforeClose && !(await opts.beforeClose())) return; comboHide(); close(); });
     return { el: sh, close };
   }
-  function confirmBox(title, msg, okLabel = 'Ya', danger = false) {
+  /* Dropdown pilihan buatan sendiri untuk semua <input list="...">.
+     Datalist bawaan browser tidak muncul di sebagian HP Android / mode aplikasi (PWA). */
+  const combo = { el: null, input: null };
+  function comboOpts(inp) {
+    const dl = document.getElementById(inp.dataset.list); if (!dl) return [];
+    return [...dl.querySelectorAll('option')].map((o) => ({ v: o.value, l: o.getAttribute('label') || '' })).filter((o) => o.v);
+  }
+  function comboHide() { if (combo.el) combo.el.remove(); combo.el = null; combo.input = null; }
+  function comboPlace() {
+    const inp = combo.input, el = combo.el; if (!inp || !el) return;
+    if (!document.body.contains(inp)) return comboHide();
+    const r = inp.getBoundingClientRect(), vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    const below = vh - r.bottom - 8, above = r.top - 8, up = below < 160 && above > below;
+    el.style.left = Math.max(8, r.left) + 'px'; el.style.width = Math.max(r.width, 200) + 'px';
+    el.style.maxHeight = Math.max(120, Math.min(260, up ? above : below)) + 'px';
+    if (up) { el.style.top = ''; el.style.bottom = (window.innerHeight - r.top + 4) + 'px'; } else { el.style.bottom = ''; el.style.top = (r.bottom + 4) + 'px'; }
+  }
+  function comboShow(inp) {
+    const q = inp.value.trim().toLowerCase();
+    let opts = comboOpts(inp);
+    const exact = opts.some((o) => o.v.toLowerCase() === q);
+    if (q && !exact) opts = opts.filter((o) => o.v.toLowerCase().includes(q) || o.l.toLowerCase().includes(q));
+    if (!opts.length) return comboHide();
+    if (!combo.el) { combo.el = document.createElement('div'); combo.el.className = 'combo-panel'; document.body.append(combo.el); }
+    combo.input = inp;
+    combo.el.innerHTML = opts.slice(0, 80).map((o) => '<button type="button" class="combo-opt' + (o.v.toLowerCase() === q ? ' on' : '') + '" data-v="' + esc(o.v) + '"><span>' + esc(o.v) + '</span>' + (o.l ? '<small>' + esc(o.l) + '</small>' : '') + '</button>').join('');
+    comboPlace();
+  }
+  document.addEventListener('focusin', (e) => {
+    const inp = e.target;
+    if (!(inp instanceof HTMLInputElement)) return;
+    if (inp.hasAttribute('list')) { inp.dataset.list = inp.getAttribute('list'); inp.removeAttribute('list'); inp.setAttribute('autocomplete', 'off'); }
+    if (inp.dataset.list) comboShow(inp); else comboHide();
+  });
+  document.addEventListener('input', (e) => { if (!combo.skip && e.target.dataset && e.target.dataset.list) comboShow(e.target); });
+  document.addEventListener('pointerdown', (e) => {
+    if (!combo.el) return;
+    const opt = e.target.closest('.combo-opt');
+    if (opt) {
+      e.preventDefault();
+      const inp = combo.input; inp.value = opt.dataset.v; comboHide();
+      combo.skip = true;
+      try { inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); } finally { combo.skip = false; }
+      return;
+    }
+    if (!e.target.closest('.combo-panel') && e.target !== combo.input) comboHide();
+  }, true);
+  document.addEventListener('focusout', (e) => { if (e.target === combo.input) setTimeout(() => { if (document.activeElement !== combo.input) comboHide(); }, 150); });
+  window.addEventListener('resize', comboPlace);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', comboPlace);
+  document.addEventListener('scroll', (e) => { if (combo.el && !combo.el.contains(e.target)) comboPlace(); }, true);
+
+  function confirmBox(title, msg, okLabel = 'Ya', danger = false, info = false) {
     return new Promise((resolve) => {
       const bd = document.createElement('div'); bd.className = 'backdrop dialog-bd';
       const dl = document.createElement('div'); dl.className = 'dialog';
-      dl.innerHTML = '<h4>' + esc(title) + '</h4><p>' + esc(msg) + '</p><div class="acts"><button class="btn btn-ghost btn-sm" data-r="0">Tidak</button>' +
+      dl.innerHTML = '<h4>' + esc(title) + '</h4><p>' + esc(msg) + '</p><div class="acts">' + (info ? '' : '<button class="btn btn-ghost btn-sm" data-r="0">Tidak</button>') +
         '<button class="btn btn-sm ' + (danger ? 'btn-danger' : 'btn-primary') + '" data-r="1">' + esc(okLabel) + '</button></div>';
       document.body.append(bd, dl);
       const done = (v) => { bd.remove(); dl.remove(); resolve(v); };
@@ -329,7 +381,22 @@
     $('#kSync').onclick = async () => { await flush(); await reloadMaster(); renderKasir(); };
     const nav = $('.nav-inner'); if (nav) nav.onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { S.ktab = b.dataset.k; renderKasir(); } };
     if (!sh) return kasirNoShift();
+    const jam = new Date().getHours(), jg = S.master.jamGantiHari || 5;
+    if (jam >= jg - 2 && jam < jg) {
+      const w = document.createElement('div'); w.className = 'auto-warn';
+      w.innerHTML = '⏰ <b>Shift akan ditutup otomatis jam 0' + jg + '.00.</b> Tutup shift sekarang supaya uang laci dihitung.';
+      $('#kView').before(w);
+    }
     ({ jual: kasirJual, kas: kasirKas, jatah: kasirJatah, tutup: kasirTutup })[S.ktab]();
+  }
+  function autoCloseCard() {
+    const a = S.master.autoClosed; if (!a) return '';
+    const key = 'autoSeen_' + a.tanggal;
+    if (!LS.get(key, false)) { LS.set(key, true); setTimeout(() => confirmBox('Shift ditutup otomatis', 'Shift ' + dayLabel(a.tanggal) + ' belum ditutup sampai jam 0' + (S.master.jamGantiHari || 5) + '.00, jadi ditutup otomatis oleh sistem. Uang laci belum dihitung. Hitung uang laci dan laporkan setoran ' + rp(a.setoran) + ' ke owner.', 'Mengerti', false, true), 300); }
+    return '<div class="card" style="margin-bottom:14px;border:1.5px solid #f59e0b;background:#fffbeb"><b>⚠️ Shift ' + esc(dayLabel(a.tanggal)) + ' ditutup otomatis</b>' +
+      '<div class="muted" style="font-size:13.5px;margin-top:6px">Shift belum ditutup sampai jam 0' + (S.master.jamGantiHari || 5) + '.00, jadi sistem menutupnya otomatis. <b>Uang laci belum dihitung.</b> Hitung uang laci, lalu laporkan ke owner.</div>' +
+      '<div style="display:flex;justify-content:space-between;margin-top:8px;font-size:13.5px"><span class="muted">Setoran seharusnya (Cash)</span><b class="num">' + rp(a.setoran) + '</b></div>' +
+      '<div style="display:flex;justify-content:space-between;margin-top:4px;font-size:13.5px"><span class="muted">QRIS</span><b class="num">' + rp(a.qris) + '</b></div></div>';
   }
   function kasirNoShift() {
     const last = LS.get('lastClose', null);
@@ -340,7 +407,7 @@
         '<div class="faint" style="font-size:12.5px">Kalau memang perlu buka lagi, minta owner membuka shift tambahan, lalu tekan tombol sinkron di atas.</div></div></div>';
       return;
     }
-    $('#kView').innerHTML = '<div class="screen">' +
+    $('#kView').innerHTML = '<div class="screen">' + autoCloseCard() +
       (last && last.tanggal === bizToday() ? '<div class="card" style="margin-bottom:14px"><b>Shift hari ini sudah ditutup ✓</b><div class="muted" style="font-size:13.5px;margin-top:6px">Setoran untuk owner: <b class="num">' + rp(last.setoran) + '</b> · QRIS ' + rp(last.qris) + (last.selisih ? ' · selisih <span class="' + (last.selisih > 0 ? 'up' : 'down') + '">' + rp(last.selisih) + '</span>' : '') + '</div></div>' : '') +
       '<div class="card big-cta"><div class="ic">☀️</div><h2 style="margin:4px 0 0">Buka shift</h2><div class="muted">Pastikan uang modal di laci <b>' + rp(set.modalLaci) + '</b> sebelum mulai berjualan.</div>' +
       '<button class="btn btn-primary" id="openShift" style="margin-top:8px">Laci sudah ' + rp(set.modalLaci) + ', buka shift</button></div></div>';
@@ -353,7 +420,7 @@
   async function loadKasir() {
     try {
       const r = await api('kasirToday'); S.kt = r;
-      if (!r.shift && S.master.shift) { S.master.shift = null; return renderKasir(); }
+      if (!r.shift && S.master.shift) { S.master.shift = null; await reloadMaster(); return renderKasir(); }
       const t = $('#kTotal'); if (t) { t.textContent = rp(r.cash + r.qris); $('#kSplit').textContent = 'Cash ' + rp(r.cash) + ' · QRIS ' + rp(r.qris) + ' · ' + r.qty + ' item'; }
       const kk = $('#kkSaldo'); if (kk) kk.textContent = rp(r.saldoKasKecil);
       if ($('#kkList')) drawPettyList();
@@ -908,6 +975,7 @@
       row('stok', '📦 Stok opname', 'Akhir bulan, per bahan') + '</div>' +
       '<div class="section-title"><h2>Data master</h2></div><div class="card" style="padding:2px 16px">' +
       row('menu', '☕ Menu & harga', (S.master.menu || []).length + ' menu') + row('hpp', '🧪 HPP & resep', 'Lihat HPP & ubah takaran resep') +
+      row('beli', '🧾 Riwayat pembelian', 'Per kategori · harga awal, akhir & rata-rata') +
       row('usaha', '⚙️ Pengaturan usaha', 'Modal laci, kas kecil, jatah, foto nota, target HPP') +
       row('reload', '🔄 Muat ulang data master', 'Setelah mengubah sheet Master…') + '</div>' +
       '<div class="section-title"><h2>Keamanan & data</h2></div><div class="card" style="padding:2px 16px">' +
@@ -925,6 +993,7 @@
       if (k === 'versi') return openVersi();
       if (k === 'menu') return editMenu();
       if (k === 'hpp') return openHpp();
+      if (k === 'beli') return openPurchases();
       if (k === 'usaha') return editSettings();
       if (k === 'reload') { toast('Memuat ulang…'); await reloadMaster(); toast('Data master diperbarui', 'ok'); return viewMore(); }
       if (k === 'backup') return openBackup();
@@ -1026,6 +1095,7 @@
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '2.3', tgl: 'Desember 2026', judul: 'Harga rata-rata tertimbang & riwayat pembelian', isi: ['Harga bahan baku diperbarui dengan rata-rata tertimbang: sisa stok harga lama digabung dengan pembelian baru, jadi HPP tidak langsung melonjak ke harga terbaru', 'Riwayat pembelian per kategori (Lainnya → Riwayat pembelian): total per kategori, dan tiap barang menampilkan harga awal, harga akhir, terendah, tertinggi, serta rata-rata', 'Perbaikan: daftar pilihan (item belanja, karyawan, bahan resep) sekarang muncul di semua HP'] },
     { v: '2.2', tgl: 'Desember 2026', judul: 'Resep bertingkat & isi ulang kas kecil fleksibel', isi: ['Produk jadi (mis. espresso) bisa dipakai sebagai bahan resep menu lain; HPP dan stok bahan baku dihitung berantai', 'Isi ulang kas kecil dengan nominal bebas sampai batas maksimal yang diatur owner, dengan tombol Isi penuh', 'Perbaikan: menu baru langsung tersimpan saat ditambahkan, dan ada peringatan bila menutup layar menu dengan perubahan belum disimpan'] },
     { v: '2.1', tgl: 'Desember 2026', judul: 'Tanggal shift, cek QRIS & ubah resep', isi: ['Penjualan setelah jam 12 malam tetap masuk tanggal buka shift, sehingga daftar penjualan kasir tidak hilang sampai shift ditutup', 'Tutup shift menampilkan penjualan Cash, QRIS, dan total, plus isian QRIS menurut aplikasi merchant untuk mengecek selisih QRIS', 'Owner bisa mengubah takaran resep langsung dari aplikasi (Lainnya → HPP & resep); HPP transaksi lama tidak ikut berubah'] },
     { v: '2.0', tgl: 'Desember 2026', judul: 'Stok bahan baku', isi: ['Menu baru Lainnya → Stok bahan baku untuk melihat sisa stok setiap bahan secara langsung', 'Rumus stok: bahan baku masuk dikurangi pemakaian dari penjualan menu sesuai resep (termasuk jatah karyawan)', 'Stok awal mengikuti hasil stok opname terakhir, dilengkapi nilai stok, pencarian bahan, serta peringatan stok minus dan bahan habis'] },
@@ -1087,6 +1157,37 @@
         '<button class="btn btn-ghost btn-sm" data-resep="' + esc(h.nama) + '" style="margin-top:10px">✏️ ' + (h.adaResep ? 'Ubah resep' : 'Buat resep') + '</button></details>'; }).join(''));
     m.el.addEventListener('click', (e) => { const b = e.target.closest('[data-resep]'); if (b) editResep(b.dataset.resep, m); });
     return m;
+  }
+  function openPurchases() {
+    const now = new Date(), y = now.getFullYear();
+    const per = [['bulan', 'Bulan ini', ymd(new Date(y, now.getMonth(), 1))], ['3bln', '3 bulan', ymd(new Date(y, now.getMonth() - 2, 1))], ['tahun', 'Tahun ini', y + '-01-01'], ['semua', 'Semua', '']];
+    let cur = 'bulan';
+    const m = openSheet('<h3>Riwayat pembelian</h3><p class="faint" style="font-size:12.5px;margin-top:-6px">Semua pengeluaran uang per kategori. Tiap barang menampilkan harga awal, harga akhir, dan rata-rata tertimbang (total bayar ÷ total jumlah).</p>' +
+      '<div class="chips" id="pbPer">' + per.map((p) => '<button class="chip' + (p[0] === cur ? ' on' : '') + '" data-p="' + p[0] + '">' + p[1] + '</button>').join('') + '</div><div id="pbBody" style="margin-top:12px">' + skeleton(3) + '</div>');
+    const el = m.el, body = $('#pbBody', el);
+    const fmtU = (n) => rp(Math.round(n));
+    const load = async () => {
+      body.innerHTML = skeleton(3);
+      const p = per.find((x) => x[0] === cur);
+      try {
+        const r = await api('purchases', { from: p[2], to: '' });
+        if (!r.kategori.length) { body.innerHTML = '<div class="empty">Belum ada pembelian pada periode ini</div>'; return; }
+        body.innerHTML = '<div class="card hero" style="padding:16px"><div class="label">Total pembelian</div><div class="big num">' + rp(r.total) + '</div><div class="label">' + r.kategori.length + ' kategori</div></div>' +
+          r.kategori.map((c) => '<details class="card" style="margin-top:10px;padding:12px 14px"><summary style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span><b>' + esc(c.kategori) + '</b><div class="faint" style="font-size:12px">' + c.items.length + ' barang · ' + c.kali + '× beli</div></span><b class="num">' + rp(c.total) + '</b></summary>' +
+            c.items.map((it, i) => { const naik = it.ubah > 0, turun = it.ubah < 0;
+              return '<div class="pb-item" style="border-top:1px dashed var(--line);padding:10px 0 4px;margin-top:8px">' +
+                '<div style="display:flex;justify-content:space-between;gap:8px"><b style="font-size:14px">' + esc(it.nama) + '</b><b class="num" style="font-size:14px">' + rp(it.total) + '</b></div>' +
+                '<div class="faint" style="font-size:12px">' + it.kali + '× beli · ' + String(it.qty).replace('.', ',') + ' ' + esc(it.satuan || '') + '</div>' +
+                '<div class="pb-grid"><div><span>Awal</span><b class="num">' + fmtU(it.awal) + '</b><small>' + esc(shortDate(it.tglAwal)) + '</small></div>' +
+                '<div><span>Akhir</span><b class="num">' + fmtU(it.akhir) + '</b><small>' + esc(shortDate(it.tglAkhir)) + (it.kali > 1 && it.ubah ? ' · <span class="' + (naik ? 'down' : 'up') + '">' + (naik ? '▲' : '▼') + Math.abs(Math.round(it.ubah)) + '%</span>' : '') + '</small></div>' +
+                '<div><span>Rata-rata</span><b class="num">' + fmtU(it.rata) + '</b><small>per ' + esc(it.satuan || 'item') + '</small></div></div>' +
+                (it.kali > 1 ? '<div class="faint" style="font-size:11.5px;margin-top:4px">Terendah ' + fmtU(it.min) + ' · tertinggi ' + fmtU(it.max) + '</div>' : '') +
+                '<details style="margin-top:4px"><summary class="faint" style="font-size:12px">Lihat ' + it.riwayat.length + ' pembelian</summary>' +
+                it.riwayat.map((h) => '<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:4px 0"><span class="muted">' + esc(shortDate(h.tanggal)) + ' · ' + String(h.qty).replace('.', ',') + ' × ' + fmtU(h.harga) + '</span><b class="num">' + rp(h.total) + '</b></div>').join('') + '</details></div>'; }).join('') + '</details>').join('');
+      } catch (e) { body.innerHTML = errBox(e, load); }
+    };
+    $('#pbPer', el).onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b || b.dataset.p === cur) return; cur = b.dataset.p; $$('#pbPer .chip', el).forEach((x) => x.classList.toggle('on', x === b)); load(); };
+    load();
   }
   function editResep(nama, parent) {
     const h = (S.master.hpp || []).find((x) => x.nama === nama); if (!h) return;
