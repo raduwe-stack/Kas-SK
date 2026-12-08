@@ -1322,8 +1322,16 @@
       '<div class="field"><label>' + (u ? 'PIN baru (kosongkan bila tidak diganti)' : 'PIN (6–12 angka)') + '</label><input class="input" id="uPin" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password"></div>' +
       '<div class="field"><label>Ulangi PIN</label><input class="input" id="uPin2" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password"></div>' +
       '<p class="faint" style="font-size:12px;margin:-4px 2px 12px">PIN tiap kasir harus berbeda, dan tidak boleh sama dengan PIN owner.' + (u ? ' Mengganti nama atau PIN membuat kasir ini keluar dari HP-nya dan perlu masuk lagi.' : '') + '</p>' +
-      '<div class="err-msg hidden" id="uErr" style="margin-bottom:10px"></div><button class="btn btn-primary" id="uSave">Simpan</button>');
+      '<div class="err-msg hidden" id="uErr" style="margin-bottom:10px"></div><button class="btn btn-primary" id="uSave">Simpan</button>' +
+      (u ? '<button class="btn btn-ghost" id="uDel" style="margin-top:10px;color:var(--red)">Hapus kasir</button><p class="faint" style="font-size:12px;margin:6px 2px 0;text-align:center">Hanya untuk kasir yang belum pernah bertransaksi atau membuka shift.</p>' : ''));
     const el = m.el, er = $('#uErr', el);
+    const del = $('#uDel', el);
+    if (del) del.onclick = async (e) => {
+      if (!await confirmBox('Hapus ' + u.nama + '?', u.nama + ' akan dihapus permanen dari daftar kasir dan langsung keluar dari HP-nya.', 'Hapus', true)) return;
+      busy(e.currentTarget, true);
+      try { const r = await api('deleteKasirUser', { id: u.id }); toast(u.nama + ' dihapus', 'ok'); m.close(); done(r.users); }
+      catch (ex) { busy(e.currentTarget, false); er.classList.remove('hidden'); er.textContent = ex.message; }
+    };
     setTimeout(() => $('#uNama', el).focus(), 300);
     $('#uSave', el).onclick = async (e) => {
       const nama = $('#uNama', el).value.trim(), a = $('#uPin', el).value.trim(), b = $('#uPin2', el).value.trim();
