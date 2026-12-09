@@ -1100,6 +1100,7 @@
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '3.1', tgl: 'Desember 2026', judul: 'Backend terpisah milik owner', isi: ['Aplikasi kini memakai script terpisah (Kas-SK Backend) milik owner, sehingga pengembang merawat aplikasi tanpa akses ke data keuangan', 'Semua pengguna perlu masuk ulang; user kasir dibuat ulang oleh owner'] },
     { v: '3.0', tgl: 'Desember 2026', judul: 'Pindah ke data owner', isi: ['Aplikasi kini tersambung ke spreadsheet milik owner (Database SK); data uji coba tidak dipakai lagi'] },
     { v: '2.4.1', tgl: 'Desember 2026', judul: 'Hapus akun kasir', isi: ['Owner bisa menghapus akun kasir (Lainnya → User kasir → Ubah → Hapus kasir), khusus kasir yang belum pernah bertransaksi atau membuka shift', 'Kasir yang sudah punya riwayat tetap cukup dinonaktifkan supaya riwayatnya utuh'] },
     { v: '2.4', tgl: 'Desember 2026', judul: 'User kasir & laporan bulanan PDF', isi: ['Owner bisa menambah dan mengubah user kasir (Lainnya → User kasir): tiap kasir punya nama & PIN sendiri, dan namanya tercatat otomatis di transaksi & shift', 'Kasir bisa dinonaktifkan; HP kasir tersebut langsung keluar', 'Laporan bulanan PDF kertas A4 (tab Laporan → Unduh laporan PDF, atau Lainnya → Laporan bulanan): ringkasan laba, grafik penjualan, menu terlaris, biaya, kas & shift, harga bahan, dan stok'] },
