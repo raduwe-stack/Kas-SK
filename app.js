@@ -234,7 +234,7 @@
       '<div class="muted" style="margin-top:4px">Masukkan PIN untuk melanjutkan</div><div class="pin-dots" id="dots"></div>' +
       '<div class="err-msg" id="pinErr" style="min-height:18px">' + esc(msg || '') + '</div><div class="keypad">' +
       [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => '<button class="key" data-k="' + n + '">' + n + '</button>').join('') +
-      '<button class="key fn" data-k="del">Hapus</button><button class="key" data-k="0">0</button><button class="key fn" data-k="ok">Masuk</button></div></div>';
+      '<button class="key fn" data-k="del">Hapus</button><button class="key" data-k="0">0</button><button class="key fn" data-k="ok">Masuk</button></div><div class="faint" style="font-size:12px;margin-top:18px">Versi ' + esc(VERSI[0].v) + '</div></div>';
     const dots = $('#dots');
     const draw = () => { dots.innerHTML = Array.from({ length: Math.max(6, pin.length) }, (_, i) => '<i class="' + (i < pin.length ? 'f' : '') + '"></i>').join(''); };
     draw();
@@ -298,6 +298,12 @@
   function refreshView() {
     if (!S.token) return;
     if (S.role === 'owner') showTab(S.tab, true); else loadKasir();
+  }
+  function applyMenu(r) {
+    if (r && r.menu) S.master.menu = r.menu;
+    if (r && r.hpp) S.master.hpp = r.hpp;
+    LS.set('master', S.master);
+    reloadMaster(); // lengkapi data lain di belakang, tidak perlu ditunggu
   }
   async function reloadMaster() { try { const m = await api('bootstrap'); S.master = m; LS.set('master', m); } catch (e) { /* tetap pakai yang lama */ } }
 
@@ -390,13 +396,14 @@
   function renderKasir() {
     destroyCharts();
     const sh = S.master.shift;
-    app.innerHTML = '<div class="topbar"><div class="tb-brand"><img class="tb-logo" src="icons/logo.png" alt=""><div><div class="sub">' + esc(dayLabel(bizToday())) + (sh && sh.tanggal !== todayStr() ? ' · shift berjalan' : '') + '</div><h1>Halo' + (S.name ? ', ' + esc(S.name) : '') + ' 👋</h1></div></div>' +
+    app.innerHTML = '<div class="topbar"><div class="tb-brand"><img class="tb-logo" src="icons/logo.png" alt=""><div><div class="sub">' + esc(dayLabel(bizToday())) + (sh && sh.tanggal !== todayStr() ? ' · shift berjalan' : '') + ' · <button class="ver-link" id="kVer">v' + esc(VERSI[0].v) + '</button></div><h1>Halo' + (S.name ? ', ' + esc(S.name) : '') + ' 👋</h1></div></div>' +
       '<div style="display:flex;gap:8px"><button class="icon-btn" id="kSync">' + I.sync + '<span class="badge-dot q-badge hidden">0</span></button><button class="icon-btn" id="kOut">' + I.out + '</button></div></div>' +
       '<div id="kView"></div>' +
       (sh ? '<nav class="nav"><div class="nav-inner k4">' + [['jual', I.cart, 'Jual'], ['kas', I.wallet, 'Kas Kecil'], ['jatah', I.cup, 'Jatah'], ['tutup', I.lock, 'Tutup Shift']]
         .map(([k, ic, l]) => '<button class="nav-btn' + (S.ktab === k ? ' on' : '') + '" data-k="' + k + '">' + ic + '<span>' + l + '</span></button>').join('') + '</div></nav>' : '');
     updateBadge();
     $('#kOut').onclick = logout;
+    $('#kVer').onclick = openVersi;
     $('#kSync').onclick = async () => { await flush(); await reloadMaster(); renderKasir(); };
     const nav = $('.nav-inner'); if (nav) nav.onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { S.ktab = b.dataset.k; renderKasir(); } };
     if (!sh) return kasirNoShift();
@@ -1128,7 +1135,8 @@
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
-    { v: '2.5', tgl: 'Desember 2026', judul: 'Cetak nota printer Bluetooth', isi: ['Nota tercetak otomatis setiap transaksi ke printer thermal Bluetooth 58 mm (model nota lengkap dengan logo)', 'Cetak ulang nota dari daftar penjualan kasir dan dari riwayat transaksi owner', 'Isian uang diterima & kembalian untuk pembayaran Cash, ikut tercetak di nota', 'Owner mengatur alamat, Instagram/WhatsApp, teks penutup, logo, dan cetak otomatis di Pengaturan usaha'] },
+    { v: '3.2.1', tgl: 'Desember 2026', judul: 'Perbaikan kecepatan & info versi', isi: ['Simpan menu & data lain jauh lebih cepat (sebelumnya bisa berputar lama)', 'Versi aplikasi tampil di layar kasir, dan aplikasi memperbarui diri otomatis saat ada versi baru', 'Daftar menu kasir diperbarui otomatis saat aplikasi dibuka kembali', 'Menu yang dimatikan diberi keterangan "tidak tampil di kasir"'] },
+    { v: '3.2', tgl: 'Desember 2026', judul: 'Cetak nota printer Bluetooth', isi: ['Nota tercetak otomatis setiap transaksi ke printer thermal Bluetooth 58 mm (model nota lengkap dengan logo)', 'Cetak ulang nota dari daftar penjualan kasir dan dari riwayat transaksi owner', 'Isian uang diterima & kembalian untuk pembayaran Cash, ikut tercetak di nota', 'Owner mengatur alamat, Instagram/WhatsApp, teks penutup, logo, dan cetak otomatis di Pengaturan usaha'] },
     { v: '3.1', tgl: 'Desember 2026', judul: 'Backend terpisah milik owner', isi: ['Aplikasi kini memakai script terpisah (Kas-SK Backend) milik owner, sehingga pengembang merawat aplikasi tanpa akses ke data keuangan', 'Semua pengguna perlu masuk ulang; user kasir dibuat ulang oleh owner'] },
     { v: '3.0', tgl: 'Desember 2026', judul: 'Pindah ke data owner', isi: ['Aplikasi kini tersambung ke spreadsheet milik owner (Database SK); data uji coba tidak dipakai lagi'] },
     { v: '2.4.1', tgl: 'Desember 2026', judul: 'Hapus akun kasir', isi: ['Owner bisa menghapus akun kasir (Lainnya → User kasir → Ubah → Hapus kasir), khusus kasir yang belum pernah bertransaksi atau membuka shift', 'Kasir yang sudah punya riwayat tetap cukup dinonaktifkan supaya riwayatnya utuh'] },
@@ -1512,10 +1520,10 @@
       '<button class="btn btn-ghost btn-sm" id="nAdd" style="margin-top:8px">+ Tambahkan & simpan</button><p class="faint" style="font-size:12px;margin:8px 0 0">Menu baru langsung tersimpan. Buat resepnya di Lainnya → HPP & resep agar HPP-nya terhitung.</p></div><button class="btn btn-primary" id="mSave" style="margin-top:14px">Simpan perubahan</button>',
       { beforeClose: () => !dirty || confirmBox('Ada perubahan belum disimpan', 'Perubahan nama, harga, atau status menu akan hilang. Tetap keluar?', 'Keluar', true) });
     const el = m.el;
-    const draw = () => { $('#mList', el).innerHTML = list.map((x, i) => { const h = hpp[x.nama]; return '<div class="menu-edit"><div><input class="input" data-i="' + i + '" data-f="nama" value="' + esc(x.nama) + '"><div class="faint" style="font-size:11.5px;margin:3px 2px 0">' + (h && h.adaResep ? 'HPP ' + rp(h.hpp) + ' · ' + (x.harga ? Math.round(h.hpp / x.harga * 100) : 0) + '%' : 'belum ada resep') + '</div></div><input class="input num" data-i="' + i + '" data-f="harga" inputmode="numeric" value="' + esc(fmtDigits(x.harga)) + '"><button class="toggle' + (x.aktif ? ' on' : '') + '" data-t="' + i + '" aria-label="Aktif"></button></div>'; }).join(''); };
+    const draw = () => { $('#mList', el).innerHTML = list.map((x, i) => { const h = hpp[x.nama]; return '<div class="menu-edit"><div><input class="input" data-i="' + i + '" data-f="nama" value="' + esc(x.nama) + '"><div class="faint" style="font-size:11.5px;margin:3px 2px 0">' + (h && h.adaResep ? 'HPP ' + rp(h.hpp) + ' · ' + (x.harga ? Math.round(h.hpp / x.harga * 100) : 0) + '%' : 'belum ada resep') + (x.aktif ? '' : ' · <span class="down">tidak tampil di kasir</span>') + '</div></div><input class="input num" data-i="' + i + '" data-f="harga" inputmode="numeric" value="' + esc(fmtDigits(x.harga)) + '"><button class="toggle' + (x.aktif ? ' on' : '') + '" data-t="' + i + '" aria-label="Aktif"></button></div>'; }).join(''); };
     draw();
     $('#mList', el).addEventListener('input', (e) => { const f = e.target.dataset.f, i = +e.target.dataset.i; if (!f) return; dirty = true; if (f === 'harga') { e.target.value = fmtDigits(e.target.value); list[i].harga = Number(digits(e.target.value)); } else list[i].nama = e.target.value; });
-    $('#mList', el).addEventListener('click', (e) => { const t = e.target.closest('[data-t]'); if (t) { list[+t.dataset.t].aktif = !list[+t.dataset.t].aktif; t.classList.toggle('on'); dirty = true; } });
+    $('#mList', el).addEventListener('click', (e) => { const t = e.target.closest('[data-t]'); if (t) { list[+t.dataset.t].aktif = !list[+t.dataset.t].aktif; dirty = true; draw(); } });
     $('#nHarga', el).oninput = (e) => { e.target.value = fmtDigits(e.target.value); };
     $('#nAdd', el).onclick = async (e) => {
       const nama = $('#nNama', el).value.trim(), harga = Number(digits($('#nHarga', el).value));
@@ -1526,7 +1534,7 @@
       const baru = { nama, harga, cc: 'Penjualan Minuman', satuan: 'Pcs', aktif: true };
       const btn = e.currentTarget; busy(btn, true, 'Menyimpan…');
       try {
-        await api('saveMenu', { menu: saved.concat([baru]) }); await reloadMaster();
+        const sv = await api('saveMenu', { menu: saved.concat([baru]) }); applyMenu(sv);
         list.push(Object.assign({}, baru)); $('#nNama', el).value = ''; $('#nHarga', el).value = ''; draw();
         toast(nama + ' tersimpan', 'ok');
       } catch (ex) { toast(ex.message, 'err', 4500); }
@@ -1534,13 +1542,39 @@
     };
     $('#mSave', el).onclick = async (e) => {
       busy(e.currentTarget, true, 'Menyimpan…');
-      try { await api('saveMenu', { menu: list }); await reloadMaster(); dirty = false; toast('Menu tersimpan', 'ok'); m.close(); viewMore(); } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
+      try { const sv = await api('saveMenu', { menu: list }); applyMenu(sv); dirty = false; toast('Menu tersimpan', 'ok'); m.close(); viewMore(); } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
     };
   }
 
   /* ============================================================
      MULAI
      ============================================================ */
-  if ('serviceWorker' in navigator && location.protocol === 'https:') window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => { }));
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    // Versi baru: service worker baru mengambil alih → muat ulang otomatis bila aman (tidak ada layar/keranjang terbuka)
+    const hadCtrl = !!navigator.serviceWorker.controller; let reloading = false;
+    const safe = () => !$('.sheet') && !$('#rptView') && !Object.keys(S.cart || {}).length && !document.querySelector('.btn.busy, [aria-busy="true"]');
+    const doReload = () => { if (reloading) return; reloading = true; toast('Memperbarui aplikasi ke versi terbaru…'); setTimeout(() => location.reload(), 600); };
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadCtrl) return;
+      if (safe()) doReload();
+      else { S.updatePending = true; toast('Versi baru tersedia. Aplikasi diperbarui setelah transaksi ini.', 'warn', 4000); }
+    });
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').then((reg) => {
+      const check = () => reg.update().catch(() => { });
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+      setInterval(check, 30 * 60 * 1000);
+      setInterval(() => { if (S.updatePending && safe()) doReload(); }, 5000);
+    }).catch(() => { }));
+  }
+  // Kasir: perbarui daftar menu & pengaturan saat aplikasi dibuka kembali dari latar belakang
+  let lastResume = Date.now();
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible' || !S.token || S.role !== 'kasir' || Date.now() - lastResume < 60000) return;
+    lastResume = Date.now();
+    const old = JSON.stringify([S.master && S.master.menu, S.master && S.master.settings, S.master && S.master.shift && S.master.shift.id]);
+    await reloadMaster();
+    const now = JSON.stringify([S.master.menu, S.master.settings, S.master.shift && S.master.shift.id]);
+    if (old !== now && !$('.sheet')) renderKasir();
+  });
   if (S.token && S.exp > Date.now()) start(); else renderLogin();
 })();
