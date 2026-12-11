@@ -312,8 +312,9 @@
       '<div class="pos-grid" id="' + prefix + 'Grid"></div>';
   }
   /** opts: {cart, cartHost, prefix, mode:'sale'|'jatah', onSave(items, total, dateVal)} */
+  const kembaliText = (t, tot) => !t ? '<span class="faint">Isi bila ingin kembalian tercetak di nota</span>' : t < tot ? '<span class="down">Kurang ' + rp(tot - t) + '</span>' : 'Kembali <b class="num">' + rp(t - tot) + '</b>';
   function mountPOS(root, opts) {
-    let cat = 'Semua', q = '';
+    let cat = 'Semua', q = '', tunai = 0;
     const cart = opts.cart, P = opts.prefix;
     const menu = (S.master.menu || []).filter((m) => m.aktif);
     const byName = Object.fromEntries(menu.map((m) => [m.nama, m]));
@@ -336,6 +337,7 @@
         (opts.mode === 'jatah' ? '' : '<span class="num" style="min-width:84px;text-align:right;font-weight:700">' + rp(byName[k].harga * v) + '</span>') + '</div>').join('') + '</div>' +
         (opts.mode === 'jatah' ? (opts.extraHTML ? opts.extraHTML() : '') + '<button class="btn btn-primary" id="' + P + 'Save">Simpan jatah</button>' :
           '<div class="pay"><button data-pay="Cash" class="' + (S.metode === 'Cash' ? 'on' : '') + '">💵 Cash</button><button data-pay="QRIS" class="' + (S.metode === 'QRIS' ? 'on' : '') + '">📱 QRIS</button></div>' +
+          (S.metode === 'Cash' ? tunaiHTML(total()) : '') +
           '<button class="btn btn-primary" id="' + P + 'Save"><span>Simpan</span><span class="num">' + rp(total()) + '</span></button>') + '</div>';
       if (opts.afterCart) opts.afterCart(host);
     };
@@ -347,19 +349,35 @@
       if (m && grid.contains(m)) { cart[m.dataset.menu] = (cart[m.dataset.menu] || 0) + 1; if (navigator.vibrate) navigator.vibrate(8); draw(); }
     });
     $('#' + P + 'Search', root).addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase(); drawGrid(); });
+    host.addEventListener('input', (e) => {
+      if (e.target.id !== P + 'Tunai') return;
+      e.target.value = fmtDigits(e.target.value); tunai = Number(digits(e.target.value)) || 0;
+      const k = $('#' + P + 'Kembali', host); if (k) k.innerHTML = kembaliText(tunai, total());
+    });
+    const tunaiHTML = (tot) => {
+      const opsi = [...new Set([20000, 50000, 100000].filter((x) => x > tot))].slice(0, 3);
+      return '<div class="tunai"><div class="tunai-row"><span>Uang diterima</span><div class="money sm"><span>Rp</span><input id="' + P + 'Tunai" inputmode="numeric" placeholder="opsional" autocomplete="off" value="' + (tunai ? fmtDigits(tunai) : '') + '"></div></div>' +
+        '<div class="tunai-chips"><button data-tunai="pas">Uang pas</button>' + opsi.map((x) => '<button data-tunai="' + x + '">' + (x / 1000) + 'rb</button>').join('') + '</div>' +
+        '<div class="tunai-kembali" id="' + P + 'Kembali">' + kembaliText(tunai, tot) + '</div></div>';
+    };
     host.onclick = async (e) => {
       const inc = e.target.closest('[data-inc]'), dec = e.target.closest('[data-dec]'), pay = e.target.closest('[data-pay]');
       if (inc) { cart[inc.dataset.inc]++; return draw(); }
       if (dec) { const k = dec.dataset.dec; cart[k]--; if (cart[k] <= 0) delete cart[k]; return draw(); }
       if (pay) { S.metode = pay.dataset.pay; LS.set('metode', S.metode); return drawCart(); }
+      const tq = e.target.closest('[data-tunai]');
+      if (tq) { tunai = tq.dataset.tunai === 'pas' ? total() : Number(tq.dataset.tunai); return drawCart(); }
       const save = e.target.closest('#' + P + 'Save'); if (!save) return;
       const items = Object.entries(cart).filter(([k, v]) => v > 0 && byName[k]).map(([nama, qty]) => ({ nama, qty }));
       if (!items.length) return toast('Pilih menu dulu', 'err');
       const dEl = $('#' + P + 'Date', root);
       busy(save, true, 'Menyimpan…');
       try {
-        const ok = await opts.onSave(items, total(), dEl ? dEl.value : '');
-        if (ok !== false) { Object.keys(cart).forEach((k) => delete cart[k]); draw(); } else busy(save, false);
+        const tot = total();
+        if (S.metode === 'Cash' && tunai && tunai < tot) { busy(save, false); return toast('Uang diterima kurang dari total', 'err'); }
+        const priced = items.map((x) => ({ nama: x.nama, qty: x.qty, harga: byName[x.nama].harga }));
+        const ok = await opts.onSave(items, tot, dEl ? dEl.value : '', { tunai: S.metode === 'Cash' ? tunai : 0, priced });
+        if (ok !== false) { Object.keys(cart).forEach((k) => delete cart[k]); tunai = 0; draw(); } else busy(save, false);
       } catch (ex) { busy(save, false); toast(ex.message, 'err', 4500); }
     };
     draw();
@@ -434,10 +452,13 @@
       '<button class="card" id="kToday" style="width:100%;text-align:left;display:flex;gap:12px;align-items:center;margin-bottom:14px"><div style="flex:1"><div class="muted" style="font-size:12px">Penjualan shift ini</div><div id="kTotal" class="num" style="font-size:20px;font-weight:800">—</div><div class="faint num" id="kSplit" style="font-size:12.5px">Memuat…</div></div><span class="link">Detail / batal ›</span></button>' +
       posHTML('k', false) + '</div><div class="cart hidden" id="cart" style="bottom:calc(var(--nav-h) + var(--safe-b) + 6px)"></div>';
     $('#kToday').onclick = showSalesToday;
-    mountPOS($('#kView'), { cart: S.cart, cartHost: $('#cart'), prefix: 'k', mode: 'sale', onSave: async (items, total) => {
-      const r = await submit('addSale', { id: newId(), items, metode: S.metode });
+    $('#kToday').insertAdjacentHTML('beforebegin', printerChip()); bindChip();
+    mountPOS($('#kView'), { cart: S.cart, cartHost: $('#cart'), prefix: 'k', mode: 'sale', onSave: async (items, total, _d, ex) => {
+      const id = newId(), metode = S.metode;
+      const r = await submit('addSale', { id, items, metode });
       if (r.queued) toast('Tidak ada sinyal. Disimpan di HP & dikirim otomatis nanti.', 'warn', 4000);
-      else toast('Tersimpan ' + rp(total) + ' (' + S.metode + ')', 'ok');
+      else toast('Tersimpan ' + rp(total) + ' (' + metode + ')', 'ok');
+      if (S.master.settings.notaOtomatis !== false) autoPrint({ id, waktu: new Date(), kasir: S.name, items: ex.priced, metode, tunai: ex.tunai });
       loadKasir();
     } });
     loadKasir();
@@ -447,8 +468,10 @@
     const L = (k, v) => v ? line(k, esc(v)) : '';
     const m = openSheet('<h3>' + esc(r.jenis) + '</h3><div class="num ' + (r.masuk ? 'up' : 'down') + '" style="font-size:28px;font-weight:800;margin-bottom:10px">' + (r.masuk ? rp(r.masuk) : r.keluar ? '−' + rp(r.keluar) : 'Rp 0') + '</div>' +
       L('Nama', r.nama + (r.jumlah > 1 ? ' ×' + num(r.jumlah) : '')) + L('Metode', r.metode) + L('Jam', r.jam) + L('Keterangan', r.ket) +
+      (r.jenis === 'Penjualan' ? '<button class="btn btn-ghost" id="cxPrint" style="margin-top:14px">🖨️ Cetak ulang nota</button>' : '') +
       (S.master.shift ? '<div class="field" style="margin-top:16px"><label>Alasan pembatalan (wajib)</label><input class="input" id="cxWhy" maxlength="200" placeholder="Contoh: salah pilih menu"></div><button class="btn btn-danger" id="cxGo">Batalkan transaksi ini</button>' +
         '<p class="faint" style="font-size:12.5px;text-align:center;margin-top:8px">Pembatalan tercatat beserta alasannya dan bisa dilihat owner.</p>' : '<p class="faint" style="font-size:12.5px;text-align:center">Shift sudah ditutup. Pembatalan hanya bisa dilakukan owner.</p>'));
+    const rp1 = $('#cxPrint', m.el); if (rp1) rp1.onclick = (e) => reprint((S.kt && S.kt.sales) || [r], r, e.currentTarget);
     const go = $('#cxGo', m.el); if (!go) return;
     go.onclick = async (e) => {
       const why = $('#cxWhy', m.el).value.trim();
@@ -758,7 +781,7 @@
       (worst ? insight('💸', 'HPP tertinggi', esc(worst.nama) + ' — ' + Math.round(worst.hpp / worst.harga * 100) + '% dari harga jual') : '') + '</div>' +
       '<div class="section-title"><h2>Transaksi terbaru</h2><a href="#" id="seeAll">Lihat semua</a></div><div class="card" style="padding:4px 12px" id="recent">' + (recent.length ? recent.map(txRow).join('') : '<div class="empty"><div class="e">🧾</div>Belum ada transaksi</div>') + '</div>';
     $('#seeAll').onclick = (e) => { e.preventDefault(); showTab('history'); };
-    $('#recent').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(rows.find((x) => x.id === b.dataset.id)); };
+    $('#recent').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(rows.find((x) => x.id === b.dataset.id), rows); };
     const g = $('#goShift'); if (g) g.onclick = openShifts;
   }
 
@@ -798,10 +821,10 @@
     $('#hJ').onchange = (e) => { h.jenis = e.target.value; draw(); };
     $('#hFrom').onchange = (e) => { h.from = e.target.value; load(); };
     $('#hTo').onchange = (e) => { h.to = e.target.value; load(); };
-    $('#hList').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(rows.find((x) => x.id === b.dataset.id)); };
+    $('#hList').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(rows.find((x) => x.id === b.dataset.id), rows); };
     load();
   }
-  function openDetail(r) {
+  function openDetail(r, list) {
     if (!r) return;
     const isIn = r.masuk > 0, editable = !['Mutasi', 'Selisih Shift', 'Jatah Karyawan'].includes(r.jenis);
     const L = (k, v) => v ? line(k, esc(v)) : '';
@@ -809,8 +832,10 @@
       L('Nama', r.nama) + L('Kategori', r.cc) + L('Tanggal', dayLabel(r.tanggal) + (r.jam ? ' · ' + r.jam : '')) + L('Jumlah', r.jumlah ? num(r.jumlah) + ' ' + r.satuan : '') +
       (r.harga ? line('Harga satuan', rp(r.harga)) : '') + (r.hpp ? line('HPP', rp(r.hpp)) : '') + L('Metode', r.metode) + L('Akun', r.akun) + L('Shift', r.shift) + L('Kode invoice', r.invoice) + L('Keterangan', r.ket) + L('Diinput oleh', r.oleh) +
       (r.foto ? '<a class="btn btn-ghost btn-sm" style="margin-top:12px" href="' + esc(r.foto) + '" target="_blank" rel="noopener">📷 Lihat foto nota</a>' : '') +
+      (r.jenis === 'Penjualan' ? '<button class="btn btn-ghost btn-sm" id="dPrint" style="margin-top:12px">🖨️ Cetak ulang nota</button>' : '') +
       '<div class="' + (editable ? 'row2' : '') + '" style="margin-top:18px"><button class="btn btn-ghost" id="dDel" style="color:var(--red)">Hapus' + (r.jenis === 'Mutasi' ? ' (beserta pasangannya)' : '') + '</button>' + (editable ? '<button class="btn btn-primary" id="dEdit">Edit</button>' : '') + '</div>' +
       (editable ? '' : '<p class="faint" style="font-size:12.5px;text-align:center">' + esc(r.jenis) + ' tidak bisa diedit. Hapus lalu catat ulang bila keliru.</p>'));
+    const pr = $('#dPrint', m.el); if (pr) pr.onclick = (e) => reprint(list || [r], r, e.currentTarget);
     const e1 = $('#dEdit', m.el); if (e1) e1.onclick = () => { m.close(); setTimeout(() => openForm(isIn ? 'pemasukan' : 'pengeluaran', r), 240); };
     $('#dDel', m.el).onclick = async (e) => {
       if (!await confirmBox('Hapus transaksi?', r.nama + ' akan dipindah ke sheet Arsip Hapus.', 'Hapus', true)) return;
@@ -826,10 +851,11 @@
     if (tab !== 'jual') return openForm(tab === 'in' ? 'pemasukan' : 'pengeluaran', null);
     const m = openSheet(addSeg('jual') + posHTML('o', true) + '<div class="hidden" id="oCart" style="position:sticky;bottom:calc(-22px - var(--safe-b));margin:14px -18px calc(-22px - var(--safe-b));padding:0 0 calc(12px + var(--safe-b));background:linear-gradient(rgba(251,249,232,0),var(--bg) 24px)"></div>');
     bindSeg(m);
-    mountPOS(m.el, { cart: S.cart, cartHost: $('#oCart', m.el), prefix: 'o', mode: 'sale', onSave: async (items, total, d) => {
+    mountPOS(m.el, { cart: S.cart, cartHost: $('#oCart', m.el), prefix: 'o', mode: 'sale', onSave: async (items, total, d, ex) => {
       const data = { id: newId(), items, metode: S.metode }; if (d && d !== todayStr()) data.tanggal = d;
       const r = await submit('addSale', data);
       toast(r.queued ? 'Disimpan di HP, dikirim otomatis nanti.' : 'Tersimpan ' + rp(total) + ' (' + S.metode + ')', r.queued ? 'warn' : 'ok');
+      if (!data.tanggal && S.master.settings.notaOtomatis !== false && window.KasPrinter && KasPrinter.status().nama) autoPrint({ id: data.id, waktu: new Date(), kasir: 'Owner', items: ex.priced, metode: data.metode, tunai: ex.tunai });
       invalidate(); refreshView();
     } });
   }
@@ -979,6 +1005,7 @@
       row('menu', '☕ Menu & harga', (S.master.menu || []).length + ' menu') + row('hpp', '🧪 HPP & resep', 'Lihat HPP & ubah takaran resep') +
       row('beli', '🧾 Riwayat pembelian', 'Per kategori · harga awal, akhir & rata-rata') +
       row('pdf', '📄 Laporan bulanan (PDF)', 'Rekap 2 halaman kertas A4') +
+      row('printer', '🖨️ Printer nota', 'Sambungkan printer Bluetooth 58 mm') +
       row('usaha', '⚙️ Pengaturan usaha', 'Modal laci, kas kecil, jatah, foto nota, target HPP') +
       row('reload', '🔄 Muat ulang data master', 'Setelah mengubah sheet Master…') + '</div>' +
       '<div class="section-title"><h2>Keamanan & data</h2></div><div class="card" style="padding:2px 16px">' +
@@ -1004,6 +1031,7 @@
       if (k === 'pinOwner') return changePin('owner');
       if (k === 'pinKasir') return changePin('kasir');
       if (k === 'users') return openUsers();
+      if (k === 'printer') return openPrinter();
       if (k === 'pdf') return openReportPdf(S.month || bizToday().slice(0, 7));
       if (k === 'logout') return logout();
     };
@@ -1100,6 +1128,7 @@
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '2.5', tgl: 'Desember 2026', judul: 'Cetak nota printer Bluetooth', isi: ['Nota tercetak otomatis setiap transaksi ke printer thermal Bluetooth 58 mm (model nota lengkap dengan logo)', 'Cetak ulang nota dari daftar penjualan kasir dan dari riwayat transaksi owner', 'Isian uang diterima & kembalian untuk pembayaran Cash, ikut tercetak di nota', 'Owner mengatur alamat, Instagram/WhatsApp, teks penutup, logo, dan cetak otomatis di Pengaturan usaha'] },
     { v: '3.1', tgl: 'Desember 2026', judul: 'Backend terpisah milik owner', isi: ['Aplikasi kini memakai script terpisah (Kas-SK Backend) milik owner, sehingga pengembang merawat aplikasi tanpa akses ke data keuangan', 'Semua pengguna perlu masuk ulang; user kasir dibuat ulang oleh owner'] },
     { v: '3.0', tgl: 'Desember 2026', judul: 'Pindah ke data owner', isi: ['Aplikasi kini tersambung ke spreadsheet milik owner (Database SK); data uji coba tidak dipakai lagi'] },
     { v: '2.4.1', tgl: 'Desember 2026', judul: 'Hapus akun kasir', isi: ['Owner bisa menghapus akun kasir (Lainnya → User kasir → Ubah → Hapus kasir), khusus kasir yang belum pernah bertransaksi atau membuka shift', 'Kasir yang sudah punya riwayat tetap cukup dinonaktifkan supaya riwayatnya utuh'] },
@@ -1272,14 +1301,24 @@
       '<div class="field"><label>Target maksimal HPP (%)</label><input class="input" id="sHpp" inputmode="numeric" value="' + s.targetHpp + '"></div>' +
       '<div class="field"><label>Email penerima arsip Excel bulanan</label><input class="input" id="sEmail" type="email" value="' + esc(s.emailBackup) + '" placeholder="Kosong = email pemilik script"></div>' +
       '<button class="set-row" id="sFoto" style="margin-bottom:12px"><span><b style="font-weight:600">Foto nota kas kecil wajib</b><br><span class="faint" style="font-size:12.5px">Kasir harus memotret nota setiap belanja</span></span><span class="toggle' + (s.fotoWajib ? ' on' : '') + '"></span></button>' +
+      '<div class="section-title"><h2>Nota (printer)</h2></div>' +
+      '<div class="field"><label>Tulisan di bawah nama (opsional)</label><input class="input" id="sNTag" maxlength="32" value="' + esc(s.notaTagline || '') + '" placeholder="Contoh: Kopi & Teh"></div>' +
+      '<div class="field"><label>Alamat</label><input class="input" id="sNAl" maxlength="96" value="' + esc(s.notaAlamat || '') + '" placeholder="Kosongkan bila tidak dicetak"></div>' +
+      '<div class="field"><label>Instagram / WhatsApp</label><input class="input" id="sNKo" maxlength="64" value="' + esc(s.notaKontak || '') + '" placeholder="Contoh: IG @namacafe · WA 0812xxxx"></div>' +
+      '<div class="field"><label>Teks penutup</label><input class="input" id="sNPe" maxlength="96" value="' + esc(s.notaPenutup || '') + '" placeholder="Terima kasih sudah mampir!"></div>' +
+      '<button class="set-row" id="sNOto" style="margin-bottom:8px"><span><b style="font-weight:600">Cetak nota otomatis</b><br><span class="faint" style="font-size:12.5px">Nota tercetak setiap transaksi disimpan</span></span><span class="toggle' + (s.notaOtomatis !== false ? ' on' : '') + '"></span></button>' +
+      '<button class="set-row" id="sNLogo" style="margin-bottom:12px"><span><b style="font-weight:600">Cetak logo di nota</b><br><span class="faint" style="font-size:12.5px">Matikan agar nota lebih pendek</span></span><span class="toggle' + (s.notaLogo !== false ? ' on' : '') + '"></span></button>' +
       '<p class="faint" style="font-size:12.5px">Daftar karyawan, akun, item, dan kategori kas kecil diubah di sheet Master Karyawan / Pengaturan.</p><button class="btn btn-primary" id="sSave">Simpan</button>');
-    let foto = s.fotoWajib;
+    let foto = s.fotoWajib, nOto = s.notaOtomatis !== false, nLogo = s.notaLogo !== false;
+    $('#sNOto', m.el).onclick = (e) => { nOto = !nOto; $('.toggle', e.currentTarget).classList.toggle('on', nOto); };
+    $('#sNLogo', m.el).onclick = (e) => { nLogo = !nLogo; $('.toggle', e.currentTarget).classList.toggle('on', nLogo); };
     ['sModal', 'sKK'].forEach((id) => { $('#' + id, m.el).oninput = (e) => { e.target.value = fmtDigits(e.target.value); }; });
     $('#sFoto', m.el).onclick = (e) => { foto = !foto; $('.toggle', e.currentTarget).classList.toggle('on', foto); };
     $('#sSave', m.el).onclick = async (e) => {
       busy(e.currentTarget, true);
       try {
-        const r = await api('saveSettings', { modalLaci: +digits($('#sModal', m.el).value), saldoKasKecil: +digits($('#sKK', m.el).value), jatahMaks: +digits($('#sJatah', m.el).value), targetHpp: +digits($('#sHpp', m.el).value), emailBackup: $('#sEmail', m.el).value.trim(), fotoWajib: foto });
+        const r = await api('saveSettings', { modalLaci: +digits($('#sModal', m.el).value), saldoKasKecil: +digits($('#sKK', m.el).value), jatahMaks: +digits($('#sJatah', m.el).value), targetHpp: +digits($('#sHpp', m.el).value), emailBackup: $('#sEmail', m.el).value.trim(), fotoWajib: foto,
+          notaTagline: $('#sNTag', m.el).value.trim(), notaAlamat: $('#sNAl', m.el).value.trim(), notaKontak: $('#sNKo', m.el).value.trim(), notaPenutup: $('#sNPe', m.el).value.trim(), notaOtomatis: nOto, notaLogo: nLogo });
         S.master.settings = r.settings; LS.set('master', S.master); toast('Pengaturan tersimpan', 'ok'); m.close(); viewMore();
       } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
     };
@@ -1293,6 +1332,77 @@
       try { const r = await api('backupNow', {}, 90000); toast('Tersimpan: ' + r.file, 'ok', 4000); m.close(); } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
     };
   }
+
+  /* ---------- Printer nota ---------- */
+  const notaSet = () => { const s = S.master.settings || {}; return { nama: cafe(), tagline: s.notaTagline, alamat: s.notaAlamat, kontak: s.notaKontak, penutup: s.notaPenutup, logo: s.notaLogo !== false, logoSrc: 'icons/logo.png' }; };
+  async function doPrint(n) {
+    if (!window.KasPrinter) throw new Error('Modul printer belum termuat. Tutup lalu buka lagi aplikasinya.');
+    await KasPrinter.printNota(n, notaSet());
+  }
+  async function autoPrint(n) {
+    try { await doPrint(n); }
+    catch (e) {
+      if (await confirmBox('Nota gagal dicetak', (e.code === 'NOCONN' ? 'Printer belum tersambung. ' : e.message + ' ') + 'Transaksi tetap tersimpan.', e.code === 'NOCONN' ? 'Sambungkan' : 'Coba lagi')) {
+        if (e.code === 'NOCONN') openPrinter(() => autoPrint(n)); else autoPrint(n);
+      }
+    }
+  }
+  function notaFromRows(rows, base) {
+    const items = rows.filter((x) => x.jenis === 'Penjualan' && x.id.replace(/-\d+$/, '') === base).sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+    if (!items.length) return null;
+    const f = items[0], w = new Date(f.tanggal + 'T' + (f.jam || '00:00') + ':00');
+    const oleh = String(f.oleh || '').replace(/^Kasir\s*-\s*/i, '');
+    return { id: base, waktu: w, kasir: oleh, metode: f.metode, items: items.map((x) => ({ nama: x.nama, qty: x.jumlah || 1, harga: x.harga || (x.masuk / (x.jumlah || 1)) })), ulang: true };
+  }
+  async function reprint(rows, r, btn) {
+    const n = notaFromRows(rows, r.id.replace(/-\d+$/, '')); if (!n) return toast('Data nota tidak ditemukan', 'err');
+    busy(btn, true, 'Mencetak…');
+    try { await doPrint(n); toast('Nota dicetak ulang', 'ok'); }
+    catch (e) { if (e.code === 'NOCONN') openPrinter(() => doPrint(n).then(() => toast('Nota dicetak ulang', 'ok')).catch((x) => toast(x.message, 'err'))); else toast(e.message, 'err', 4500); }
+    busy(btn, false);
+  }
+  function openPrinter(onReady) {
+    if (!window.KasPrinter) return toast('Modul printer belum termuat', 'err');
+    const m = openSheet('<h3>Printer nota</h3><div id="prBody"></div>');
+    const draw = () => {
+      const st = KasPrinter.status();
+      $('#prBody', m.el).innerHTML =
+        '<div class="card" style="display:flex;gap:12px;align-items:center"><div style="font-size:26px">🖨️</div><div style="flex:1"><b>' + (st.cara === 'rawbt' ? 'Lewat aplikasi RawBT' : st.tersambung ? esc(st.nama) : st.nama ? esc(st.nama) + ' (terputus)' : 'Belum ada printer') + '</b><div class="faint" style="font-size:12.5px">' +
+        (st.cara === 'rawbt' ? 'Nota dikirim ke aplikasi RawBT' : st.tersambung ? 'Tersambung · kertas 58 mm' : 'Nyalakan printer, lalu tekan Sambungkan') + '</div></div><span class="dot-st' + (st.tersambung || st.cara === 'rawbt' ? ' on' : '') + '"></span></div>' +
+        '<div class="section-title"><h2>Cara menyambung</h2></div><div class="seg" id="prCara"><button data-c="bluetooth" class="' + (st.cara !== 'rawbt' ? 'on' : '') + '">Bluetooth langsung</button><button data-c="rawbt" class="' + (st.cara === 'rawbt' ? 'on' : '') + '">Lewat RawBT</button></div>' +
+        (st.cara === 'rawbt'
+          ? '<p class="faint" style="font-size:12.5px;margin:10px 2px">Pakai cara ini bila printer tidak muncul saat Sambungkan. Pasang aplikasi gratis <b>RawBT</b> dari Play Store, pasangkan printer di RawBT sekali, lalu nota dari aplikasi ini otomatis dikirim ke sana.</p>'
+          : '<p class="faint" style="font-size:12.5px;margin:10px 2px">Nyalakan Bluetooth & lokasi HP, nyalakan printer, lalu pilih nama printer di daftar yang muncul. ' + (st.supported ? '' : '<span class="down">Browser ini tidak mendukung Bluetooth langsung — buka aplikasi lewat Chrome, atau pakai cara RawBT.</span>') + '</p>' +
+            '<button class="btn btn-primary" id="prCon">' + (st.tersambung ? 'Ganti printer' : 'Sambungkan printer') + '</button>') +
+        '<button class="btn btn-ghost" id="prTest" style="margin-top:10px">Tes cetak</button>' +
+        (st.nama && st.cara !== 'rawbt' ? '<button class="btn btn-ghost btn-sm" id="prForget" style="margin-top:10px;color:var(--red)">Lupakan printer ini</button>' : '');
+    };
+    draw();
+    m.el.addEventListener('click', async (e) => {
+      const c = e.target.closest('[data-c]'); if (c) { KasPrinter.setCara(c.dataset.c); return draw(); }
+      if (e.target.closest('#prForget')) { KasPrinter.forget(); return draw(); }
+      const con = e.target.closest('#prCon');
+      if (con) {
+        busy(con, true, 'Mencari printer…');
+        try { const n = await KasPrinter.connect(); toast(n + ' tersambung', 'ok'); draw(); if (onReady) { m.close(); onReady(); } }
+        catch (ex) { busy(con, false); if (ex.name !== 'NotFoundError') toast(ex.message || 'Gagal menyambung', 'err', 5000); }
+        return;
+      }
+      const t = e.target.closest('#prTest');
+      if (t) { busy(t, true, 'Mencetak…'); try { await KasPrinter.testPrint(notaSet()); toast('Tes cetak dikirim', 'ok'); } catch (ex) { toast(ex.message, 'err', 4500); } busy(t, false); }
+    });
+    return m;
+  }
+  function printerChip() {
+    if (!window.KasPrinter) return '';
+    const st = KasPrinter.status(), ok = st.tersambung || st.cara === 'rawbt';
+    return '<button class="pr-chip' + (ok ? ' on' : '') + '" id="prChip">🖨️ ' + (ok ? (st.cara === 'rawbt' ? 'Printer: RawBT' : 'Printer tersambung') : 'Sambungkan printer') + '</button>';
+  }
+  if (window.KasPrinter) {
+    KasPrinter.onChange(() => { const c = $('#prChip'); if (c) c.outerHTML = printerChip(); bindChip(); });
+    setTimeout(() => KasPrinter.reconnect(), 1500);
+  }
+  function bindChip() { const c = $('#prChip'); if (c) c.onclick = () => openPrinter(); }
 
   /* ---------- User kasir ---------- */
   function openUsers() {
