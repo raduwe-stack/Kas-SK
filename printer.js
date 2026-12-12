@@ -99,6 +99,8 @@
     b.ln(lr('No', notaNo(n.id, d)));
     b.ln(lr('Tanggal', pad2(d.getDate()) + '/' + pad2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())));
     if (n.kasir) b.ln(lr('Kasir', String(n.kasir).slice(0, 20)));
+    if (n.pemesan) b.bold(true).ln(lr('Atas nama', String(n.pemesan).slice(0, 20))).bold(false);
+    if (n.meja) b.bold(true).ln(lr('Meja', String(n.meja).slice(0, 12))).bold(false);
     b.ln(line);
     items.forEach((x) => { wrap(x.nama).forEach((t) => b.ln(t)); b.ln(lr('  ' + x.qty + ' x ' + num(x.harga), num(x.qty * x.harga))); });
     b.ln(line);
