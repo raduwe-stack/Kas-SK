@@ -20,7 +20,7 @@
     token: LS.get('token', null), role: LS.get('role', null), exp: LS.get('exp', 0), name: LS.get('name', ''),
     deviceId: LS.get('device', null) || newId(), master: LS.get('master', null),
     tab: 'home', ktab: 'jual', period: LS.get('period', 'month'), custom: LS.get('custom', { from: '', to: '' }),
-    cache: {}, hist: { q: '', cc: '', jenis: '', from: '', to: '', limit: 120 }, cart: {}, jcart: {},
+    cache: {}, hist: { q: '', cc: '', jenis: '', from: '', to: '', limit: 120, ex: null }, cart: {}, jcart: {},
     metode: LS.get('metode', 'Cash'), charts: [], month: null, kt: null
   };
   LS.set('device', S.deviceId);
@@ -880,7 +880,7 @@
       '<span class="s">' + esc(r.cc) + ' · ' + esc(r.jam || shortDate(r.tanggal)) + (showWho === true && r.oleh && r.jenis === 'Penjualan' ? ' · ' + esc(kasirOf(r)) : '') + '<span class="tag ' + (r.metode === 'QRIS' ? 'qris' : '') + '">' + esc(r.metode) + '</span>' + tag + '</span></span>' +
       '<span class="amt num ' + (zero ? 'faint' : isIn ? 'up' : 'down') + '">' + (zero ? 'Rp 0' : (isIn ? '+' : '−') + rp(isIn ? r.masuk : r.keluar).replace('Rp ', 'Rp')) + '</span></button>';
   }
-  const insight = (ic, t, s) => '<div class="insight"><div class="ii">' + ic + '</div><div><b>' + t + '</b><span>' + s + '</span></div></div>';
+  const insight = (ic, t, s, k) => (k ? '<button class="insight rk-tap" data-rk="' + esc(k) + '">' : '<div class="insight">') + '<div class="ii">' + ic + '</div><div style="flex:1"><b>' + t + '</b><span>' + s + '</span></div>' + (k ? '<span class="rk-chev">›</span></button>' : '</div>');
   const line = (k, v, cls) => '<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)"><span class="muted">' + k + '</span><b class="num ' + (cls || '') + '" style="text-align:right">' + v + '</b></div>';
 
   /* ---------------- Beranda ---------------- */
@@ -918,6 +918,81 @@
           '<div class="pt-sub"><span>' + Object.keys(d.pesanan).length + ' pesanan · ' + num(d.item) + ' item · ' + Object.keys(d.hari).length + ' hari</span><span class="faint">Cash ' + rpShort(d.cash) + ' · QRIS ' + rpShort(d.qris) + '</span></div>' +
           ((d.belanja || d.selisih) ? '<div class="pt-sub"><span>' + (d.belanja ? 'Belanja kas kecil ' + rpShort(d.belanja) : '') + '</span>' + (d.selisih ? '<span class="' + (d.selisih < 0 ? 'down' : 'up') + '">Selisih ' + rp(d.selisih) + '</span>' : '') + '</div>' : '') + '</button>'; }).join('') + '</div>';
   }
+  /* ===== v3.5: rincian angka beranda (ketuk kartu) ===== */
+  const RK_TITLE = { net: 'Arus kas bersih', in: 'Pemasukan', out: 'Pengeluaran', omset: 'Omset', laba: 'Laba kotor' };
+  const pctTxt = (v, t) => t ? (v / t * 100).toFixed(1).replace('.', ',') + '%' : '';
+  const rkBar = (v, t, cls) => '<div class="rk-bar"><i class="' + (cls || '') + '" style="width:' + (t ? Math.max(2, Math.min(100, Math.abs(v) / t * 100)) : 0).toFixed(1) + '%"></i></div>';
+  // satu baris rincian; g = indeks filter riwayat (null = tidak bisa diketuk)
+  const rkRow = (g, kiri, kanan, sub, bar, cls) => '<button class="pt-row rk-row"' + (g == null ? ' disabled' : ' data-g="' + g + '"') + '><div class="pt-top"><span>' + kiri + '</span><b class="num ' + (cls || '') + '">' + kanan + '</b></div>' + (sub ? '<div class="rk-sub faint">' + sub + '</div>' : '') + (bar || '') + '</button>';
+  function openRincian(kind, rows, r) {
+    const inP = rows.filter((x) => x.tanggal >= r.from && x.tanggal <= r.to);
+    const flow = inP.filter(isFlow), jual = inP.filter((x) => x.jenis === 'Penjualan');
+    const cur = summarize(rows, r.from, r.to), filters = [];
+    const F = (o) => { filters.push(o); return filters.length - 1; };
+    const sec = (t, body, note) => '<div class="section-title"><h2>' + t + '</h2>' + (note ? '<span class="faint" style="font-size:12px">' + note + '</span>' : '') + '</div><div class="card" style="padding:2px 14px">' + body + '</div>';
+    const periodeTxt = r.from === r.to ? dayLabel(r.from) : shortDate(r.from) + ' – ' + shortDate(r.to);
+    let html = '', all = null;
+    if (kind === 'net') {
+      html = '<div class="card" style="padding:6px 16px">' + line('⬆ Pemasukan', rp(cur.in), 'up') + line('⬇ Pengeluaran', '− ' + rp(cur.out), 'down') + line('<b>Arus kas bersih</b>', rp(cur.net), cur.net < 0 ? 'down' : 'up') + '</div>' +
+        '<p class="faint" style="font-size:12.5px;margin:10px 2px">Uang usaha yang benar-benar masuk dikurangi yang keluar. Perpindahan uang antar akun dan uang owner tidak dihitung (lihat bagian bawah).</p>';
+      const by = {}; flow.forEach((x) => { const d = by[x.tanggal] || (by[x.tanggal] = { in: 0, out: 0 }); d.in += x.masuk; d.out += x.keluar; });
+      const days = Object.keys(by).sort().reverse(), mx = Math.max(1, ...days.map((d) => Math.max(by[d].in, by[d].out)));
+      if (days.length) html += sec('Per tanggal', days.map((d) => { const v = by[d], n = v.in - v.out;
+        return rkRow(F({ from: d, to: d, ex: { label: 'Dihitung di arus kas', flow: true } }), esc(dayLabel(d)), rp(n), '<span class="up">+' + rpShort(v.in) + '</span> · <span class="down">−' + rpShort(v.out) + '</span>',
+          '<div class="rk-dual">' + rkBar(v.in, mx, 'in') + rkBar(v.out, mx, 'out') + '</div>', n < 0 ? 'down' : ''); }).join(''), 'ketuk untuk transaksinya');
+      const non = {}; inP.filter((x) => !isFlow(x)).forEach((x) => {
+        const k = x.jenis === 'Mutasi' ? 'Mutasi' : x.cc, g = non[k] || (non[k] = { n: 0, masuk: 0, keluar: 0 });
+        g.n++; g.masuk += x.masuk; g.keluar += x.keluar; });
+      const NON_KET = { Mutasi: ['🔁 Mutasi antar akun', 'Setoran laci ke brankas, isi ulang kas kecil. Uang hanya pindah tempat.'], Modal: ['🏦 Modal / saldo awal', 'Uang owner yang dimasukkan, bukan hasil usaha.'], 'Setoran Owner': ['➕ Setoran owner', 'Owner menutup kekurangan, bukan hasil usaha.'], 'Take Profit': ['💼 Take profit', 'Pengambilan laba oleh owner, bukan biaya usaha.'] };
+      const nk = Object.keys(non);
+      html += sec('Tidak dihitung', nk.length ? nk.map((k) => { const g = non[k], ket = NON_KET[k] || [k, ''];
+        return rkRow(F(k === 'Mutasi' ? { jenis: 'Mutasi' } : { cc: k }), ket[0] + ' <span class="faint">×' + (k === 'Mutasi' ? g.n / 2 : g.n) + '</span>', rp(k === 'Mutasi' ? g.keluar : g.masuk || g.keluar), ket[1]); }).join('') : '<div class="empty" style="padding:14px">Tidak ada pada periode ini</div>');
+      all = { ex: { label: 'Dihitung di arus kas', flow: true } };
+    } else if (kind === 'in' || kind === 'out') {
+      const isIn = kind === 'in', tot = isIn ? cur.in : cur.out, by = {};
+      flow.filter((x) => isIn ? x.masuk : x.keluar).forEach((x) => {
+        const k = isIn && x.jenis === 'Penjualan' ? 'Penjualan ' + x.metode : (x.cc || x.jenis);
+        const g = by[k] || (by[k] = { v: 0, n: 0, akun: {}, x });
+        g.v += isIn ? x.masuk : x.keluar; g.n++; const a = akunNama(x); g.akun[a] = (g.akun[a] || 0) + (isIn ? x.masuk : x.keluar); });
+      const ks = Object.keys(by).sort((a, b) => by[b].v - by[a].v);
+      html = '<div class="card hero" style="padding:16px"><div class="label">' + RK_TITLE[kind] + ' · ' + esc(periodeTxt) + '</div><div class="big num">' + rp(tot) + '</div></div>' +
+        '<p class="faint" style="font-size:12.5px;margin:10px 2px">' + (isIn ? 'Semua uang usaha yang masuk: penjualan dan pemasukan lain. Modal & setoran owner tidak termasuk.' : 'Semua uang usaha yang keluar, dari akun mana pun. Mutasi & take profit tidak termasuk.') + '</p>' +
+        sec(isIn ? 'Sumber' : 'Per kategori', ks.length ? ks.map((k) => { const g = by[k], x = g.x;
+          const f = isIn && x.jenis === 'Penjualan' ? { jenis: 'Penjualan', ex: { label: 'Metode ' + x.metode, metode: x.metode } }
+            : x.cc ? { cc: x.cc, ex: { label: isIn ? 'Uang masuk' : 'Uang keluar', arah: kind, flow: true } } : { jenis: x.jenis, ex: { label: isIn ? 'Uang masuk' : 'Uang keluar', arah: kind, flow: true } };
+          const sub = g.n + ' transaksi · ' + pctTxt(g.v, tot) + ' · ' + Object.keys(g.akun).map((a) => (isIn ? 'ke ' : 'dari ') + esc(a) + ' ' + rpShort(g.akun[a])).join(', ');
+          return rkRow(F(f), esc(k), rp(g.v), sub, rkBar(g.v, tot, isIn ? 'in' : 'out')); }).join('') : '<div class="empty" style="padding:14px">Belum ada</div>', 'ketuk untuk transaksinya');
+      all = { ex: { label: isIn ? 'Uang masuk' : 'Uang keluar', arah: kind, flow: true } };
+    } else if (kind === 'omset' || kind === 'laba') {
+      const by = {}; jual.forEach((x) => { const g = by[x.nama] || (by[x.nama] = { qty: 0, rp: 0, hpp: 0 }); g.qty += x.jumlah || 1; g.rp += x.masuk; g.hpp += x.hpp || 0; });
+      const target = S.master.settings.targetHpp, laba = cur.omset - cur.hpp;
+      const ks = Object.keys(by).sort((a, b) => kind === 'laba' ? (by[b].rp - by[b].hpp) - (by[a].rp - by[a].hpp) : by[b].rp - by[a].rp);
+      if (kind === 'omset') {
+        html = '<div class="card" style="padding:6px 16px">' + ['Cash', 'QRIS', 'Transfer'].filter((m) => cur.inBy[m]).map((m) => line(m, rp(cur.inBy[m]) + ' <span class="faint" style="font-weight:500">' + pctTxt(cur.inBy[m], cur.omset) + '</span>')).join('') + line('<b>Omset</b>', rp(cur.omset)) + '</div>' +
+          '<p class="faint" style="font-size:12.5px;margin:10px 2px">Total penjualan menu (harga × jumlah). Pemasukan lain tidak termasuk.</p>' +
+          sec('Per menu', ks.length ? ks.map((k) => { const g = by[k]; return rkRow(F({ jenis: 'Penjualan', ex: { label: 'Menu ' + k, nama: k } }), esc(k), rp(g.rp), num(g.qty) + ' terjual · ' + pctTxt(g.rp, cur.omset), rkBar(g.rp, cur.omset, 'in')); }).join('') : '<div class="empty" style="padding:14px">Belum ada penjualan</div>', 'ketuk untuk transaksinya');
+      } else {
+        const hp = cur.omset ? cur.hpp / cur.omset * 100 : 0;
+        html = '<div class="card" style="padding:6px 16px">' + line('Omset', rp(cur.omset)) + line('HPP (bahan terpakai)', '− ' + rp(cur.hpp) + ' <span class="faint" style="font-weight:500">' + hp.toFixed(0) + '%</span>', hp > target ? 'down' : '') + line('<b>Laba kotor</b>', rp(laba), laba < 0 ? 'down' : 'up') + '</div>' +
+          '<p class="faint" style="font-size:12.5px;margin:10px 2px">HPP = biaya bahan menurut resep × jumlah terjual, dicatat saat transaksi. Belanja stok yang belum terpakai tidak mengurangi laba kotor. Target HPP ≤ ' + target + '%.</p>' +
+          sec('Per menu', ks.length ? ks.map((k) => { const g = by[k], l = g.rp - g.hpp, p = g.rp ? g.hpp / g.rp * 100 : 0;
+            const sub = num(g.qty) + ' terjual · omset ' + rpShort(g.rp) + ' · HPP ' + (g.hpp ? rpShort(g.hpp) + ' <span class="' + (p > target ? 'down' : 'up') + '">(' + p.toFixed(0) + '%)</span>' : '<span class="down">0 · resep belum ada</span>');
+            return rkRow(F({ jenis: 'Penjualan', ex: { label: 'Menu ' + k, nama: k } }), (p > target ? '⚠️ ' : '') + esc(k), rp(l), sub, rkBar(l, Math.max(1, laba), p > target ? 'out' : 'in'), l < 0 ? 'down' : ''); }).join('') : '<div class="empty" style="padding:14px">Belum ada penjualan</div>', 'ketuk untuk transaksinya') +
+          '<button class="btn btn-ghost btn-sm" id="rkHpp" style="margin-top:12px">🧪 Lihat HPP & resep</button>';
+      }
+      all = { jenis: 'Penjualan' };
+    }
+    const m = openSheet('<h3>' + RK_TITLE[kind] + '</h3><p class="faint" style="font-size:12.5px;margin-top:-6px">' + esc(periodeTxt) + '</p>' + html +
+      '<button class="btn btn-primary" id="rkAll" style="margin-top:14px">Lihat semua transaksinya ›</button>');
+    const go = (f) => { Object.assign(S.hist, { from: r.from, to: r.to, q: '', jenis: '', cc: '', kasir: '', limit: 120, ex: null }, f); m.close(); showTab('history'); };
+    m.el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-g]'); if (b) return go(filters[+b.dataset.g]);
+      if (e.target.closest('#rkAll')) return go(all);
+      if (e.target.closest('#rkHpp')) { m.close(); openHpp(); }
+    });
+  }
+  // filter tambahan riwayat yang dibuka dari rincian beranda
+  const exMatch = (x, r) => !x || ((!x.metode || r.metode === x.metode) && (!x.nama || r.nama === x.nama) && (!x.flow || isFlow(r)) && (x.arah !== 'in' || r.masuk > 0) && (x.arah !== 'out' || r.keluar > 0));
   async function viewHome() {
     const hr = new Date().getHours();
     topbar((hr < 11 ? 'Selamat pagi' : hr < 15 ? 'Selamat siang' : hr < 18 ? 'Selamat sore' : 'Selamat malam') + ' 👋', 'Kas ' + cafe() + ' · ' + dayLabel(bizToday()));
@@ -938,33 +1013,38 @@
     const recent = rows.filter((x) => x.tanggal >= r.from && x.tanggal <= r.to).sort(sortTx).slice(0, 6);
     $('#homeBody').innerHTML =
       (pend ? '<button class="alert" id="goShift">💰 <span style="flex:1"><b>' + pend + ' setoran</b> menunggu kamu terima</span><span class="link">Lihat ›</span></button>' : '') +
-      (shiftNow ? '<div class="alert green">🟢 <span>Shift sedang buka sejak ' + esc((shiftNow.dibuka || '').slice(11)) + ' oleh ' + esc(shiftNow.kasir) + '</span></div>' : '') +
+      (shiftNow ? '<button class="alert green" id="goShift2">🟢 <span style="flex:1">Shift sedang buka sejak ' + esc((shiftNow.dibuka || '').slice(11)) + ' oleh ' + esc(shiftNow.kasir) + '</span><span class="rk-chev">›</span></button>' : '') +
       (shiftNow && shiftNow.modal != null && shiftNow.modal !== S.master.settings.modalLaci ? '<div class="alert red">⚠️ <span>Modal awal shift ' + rp(shiftNow.modal) + ' (' + (shiftNow.modal < S.master.settings.modalLaci ? 'kurang ' : 'lebih ') + rp(Math.abs(shiftNow.modal - S.master.settings.modalLaci)) + ')' + (shiftNow.catatan ? ': ' + esc(shiftNow.catatan.replace(/^Modal awal \d+: /, '')) : '') + '</span></div>' : '') +
-      '<div class="card hero"><div class="label">Arus kas bersih · ' + esc(PERIODS.find((p) => p[0] === S.period)[1]) + '</div><div class="big num">' + rp(cur.net) + '</div>' +
-      '<div class="row"><div class="pill"><small>⬆ Pemasukan</small><b class="num">' + rp(cur.in) + '</b></div><div class="pill"><small>⬇ Pengeluaran</small><b class="num">' + rp(cur.out) + '</b></div></div></div>' +
+      '<div class="card hero rk-tap" data-rk="net" role="button"><div class="label">Arus kas bersih · ' + esc(PERIODS.find((p) => p[0] === S.period)[1]) + ' <span class="rk-hint">rincian ›</span></div><div class="big num">' + rp(cur.net) + '</div>' +
+      '<div class="row"><button class="pill rk-tap" data-rk="in"><small>⬆ Pemasukan ›</small><b class="num">' + rp(cur.in) + '</b></button><button class="pill rk-tap" data-rk="out"><small>⬇ Pengeluaran ›</small><b class="num">' + rp(cur.out) + '</b></button></div></div>' +
       '<div class="section-title"><h2>Posisi uang saat ini</h2></div><div class="grid2">' +
       '<button class="card stat tap" data-akun="laci"><div class="k">💵 Laci belum disetor</div><div class="v num">' + rp(sal.laci) + '</div><div class="d faint">di luar modal ' + rpShort(S.master.settings.modalLaci) + ' · rincian ›</div></button>' +
       '<button class="card stat tap" data-akun="Kedai"><div class="k">📱 QRIS / bank</div><div class="v num">' + rp(sal.nonTunai) + '</div><div class="d faint">rincian ›</div></button>' +
       '<button class="card stat tap" data-akun="Kas Kecil"><div class="k">👛 Kas kecil</div><div class="v num">' + rp(sal.akun['Kas Kecil'] || 0) + '</div><div class="d faint">rincian ›</div></button>' +
       '<button class="card stat tap" data-akun="Brankas Owner"><div class="k">🔐 Brankas owner</div><div class="v num' + ((sal.akun['Brankas Owner'] || 0) < 0 ? ' down' : '') + '">' + rp(sal.akun['Brankas Owner'] || 0) + '</div><div class="d faint">rincian ›</div></button></div>' +
       '<div class="section-title"><h2>Penjualan & laba kotor</h2></div><div class="grid2">' +
-      '<div class="card stat"><div class="k">Omset</div><div class="v num">' + rp(cur.omset) + '</div><div class="d faint">Cash ' + rpShort(cur.inBy.Cash) + ' · QRIS ' + rpShort(cur.inBy.QRIS) + '</div></div>' +
-      '<div class="card stat"><div class="k">Laba kotor</div><div class="v num">' + rp(cur.omset - cur.hpp) + '</div><div class="d faint">HPP ' + rp(cur.hpp) + '</div></div></div>' +
+      '<button class="card stat tap" data-rk="omset"><div class="k">Omset</div><div class="v num">' + rp(cur.omset) + '</div><div class="d faint">Cash ' + rpShort(cur.inBy.Cash) + ' · QRIS ' + rpShort(cur.inBy.QRIS) + ' ›</div></button>' +
+      '<button class="card stat tap" data-rk="laba"><div class="k">Laba kotor</div><div class="v num">' + rp(cur.omset - cur.hpp) + '</div><div class="d faint">HPP ' + rp(cur.hpp) + ' ›</div></button></div>' +
       (S.period !== 'today' ? perTanggalHTML(rows, r) + perKasirHTML(rows, r) : '') +
       '<div class="section-title"><h2>Insight</h2></div><div class="card" style="padding:4px 16px">' +
-      insight('📊', 'Dibanding periode sebelumnya', 'Pemasukan ' + chg(pct(curE.in, prev.in), true) + ' · Pengeluaran ' + chg(pct(curE.out, prev.out), false)) +
-      insight(hppPct != null && hppPct > target ? '⚠️' : '🧪', 'Rasio HPP terhadap omset', hppPct == null ? 'Belum ada penjualan' : '<span class="' + (hppPct > target ? 'down' : 'up') + '">' + hppPct.toFixed(0) + '%</span> (target ≤ ' + target + '%)') +
-      insight('🔥', 'Pengeluaran terbesar', topOut ? esc(topOut[0]) + ' — ' + rp(topOut[1]) + ' (' + Math.round(topOut[1] / cur.out * 100) + '%)' : 'Belum ada pengeluaran') +
-      insight('📅', 'Rata-rata pengeluaran harian', rp(curE.out / days) + ' / hari') +
-      insight('☕', 'Menu terlaris', topMenu ? esc(topMenu[0]) + ' — ' + topMenu[1] + ' terjual' : 'Belum ada penjualan') +
-      (worst ? insight('💸', 'HPP tertinggi', esc(worst.nama) + ' — ' + Math.round(worst.hpp / worst.harga * 100) + '% dari harga jual') : '') + '</div>' +
+      insight('📊', 'Dibanding periode sebelumnya', 'Pemasukan ' + chg(pct(curE.in, prev.in), true) + ' · Pengeluaran ' + chg(pct(curE.out, prev.out), false), 'net') +
+      insight(hppPct != null && hppPct > target ? '⚠️' : '🧪', 'Rasio HPP terhadap omset', hppPct == null ? 'Belum ada penjualan' : '<span class="' + (hppPct > target ? 'down' : 'up') + '">' + hppPct.toFixed(0) + '%</span> (target ≤ ' + target + '%)', hppPct == null ? '' : 'laba') +
+      insight('🔥', 'Pengeluaran terbesar', topOut ? esc(topOut[0]) + ' — ' + rp(topOut[1]) + ' (' + Math.round(topOut[1] / cur.out * 100) + '%)' : 'Belum ada pengeluaran', topOut ? 'cc:' + topOut[0] : '') +
+      insight('📅', 'Rata-rata pengeluaran harian', rp(curE.out / days) + ' / hari', 'net') +
+      insight('☕', 'Menu terlaris', topMenu ? esc(topMenu[0]) + ' — ' + topMenu[1] + ' terjual' : 'Belum ada penjualan', topMenu ? 'omset' : '') +
+      (worst ? insight('💸', 'HPP tertinggi', esc(worst.nama) + ' — ' + Math.round(worst.hpp / worst.harga * 100) + '% dari harga jual', 'hpp') : '') + '</div>' +
       '<div class="section-title"><h2>Transaksi terbaru</h2><a href="#" id="seeAll">Lihat semua</a></div><div class="card" style="padding:4px 12px" id="recent">' + (recent.length ? txList(recent) : '<div class="empty"><div class="e">🧾</div>Belum ada transaksi</div>') + '</div>';
     $('#seeAll').onclick = (e) => { e.preventDefault(); showTab('history'); };
-    $$('[data-tgl]', $('#homeBody')).forEach((b) => { b.onclick = () => { Object.assign(S.hist, { from: b.dataset.tgl, to: b.dataset.tgl, kasir: '', q: '', jenis: '', cc: '' }); showTab('history'); }; });
-    $$('[data-ksr]', $('#homeBody')).forEach((b) => { b.onclick = () => { Object.assign(S.hist, { from: r.from, to: r.to, kasir: b.dataset.ksr, q: '', jenis: '', cc: '' }); showTab('history'); }; });
+    $$('[data-tgl]', $('#homeBody')).forEach((b) => { b.onclick = () => { Object.assign(S.hist, { from: b.dataset.tgl, to: b.dataset.tgl, kasir: '', q: '', jenis: '', cc: '', ex: null }); showTab('history'); }; });
+    $$('[data-ksr]', $('#homeBody')).forEach((b) => { b.onclick = () => { Object.assign(S.hist, { from: r.from, to: r.to, kasir: b.dataset.ksr, q: '', jenis: '', cc: '', ex: null }); showTab('history'); }; });
     $('#recent').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(rows.find((x) => x.id === b.dataset.id), rows); };
     $$('[data-akun]', $('#homeBody')).forEach((b) => { b.onclick = () => openAkun(b.dataset.akun); });
     const g = $('#goShift'); if (g) g.onclick = openShifts;
+    const g2 = $('#goShift2'); if (g2) g2.onclick = openShifts;
+    $$('[data-rk]', $('#homeBody')).forEach((b) => { b.onclick = (e) => { e.stopPropagation(); const k = b.dataset.rk;
+      if (k === 'hpp') return openHpp();
+      if (k.startsWith('cc:')) { Object.assign(S.hist, { from: r.from, to: r.to, kasir: '', q: '', jenis: '', cc: k.slice(3), limit: 120, ex: { label: 'Uang keluar', arah: 'out', flow: true } }); return showTab('history'); }
+      openRincian(k, rows, r); }; });
   }
 
   /* ---------------- Riwayat ---------------- */
@@ -977,11 +1057,11 @@
       '<div class="row2" style="margin-bottom:10px"><input type="date" class="input" id="hFrom" value="' + esc(h.from) + '"><input type="date" class="input" id="hTo" value="' + esc(h.to) + '"></div>' +
       '<div class="row2" style="margin-bottom:6px"><select class="input" id="hJ"><option value="">Semua jenis</option>' + JENIS.map((j) => '<option' + (j === h.jenis ? ' selected' : '') + '>' + j + '</option>').join('') + '</select>' +
       '<select class="input" id="hCC"><option value="">Semua kategori</option>' + ccs.map((c) => '<option' + (c === h.cc ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>' +
-      '<select class="input" id="hK" style="margin-bottom:6px"><option value="">Semua kasir & owner</option></select><div id="hList">' + skeleton(3) + '</div></div>';
+      '<select class="input" id="hK" style="margin-bottom:6px"><option value="">Semua kasir & owner</option></select>' + (h.ex ? '<button class="chip on" id="hEx" style="margin:2px 0 6px">' + esc(h.ex.label) + ' ✕</button>' : '') + '<div id="hList">' + skeleton(3) + '</div></div>';
     let rows = [];
     const draw = () => {
       const q = h.q.toLowerCase();
-      const list = rows.filter((r) => (!h.cc || r.cc === h.cc) && (!h.jenis || r.jenis === h.jenis) && (!h.kasir || kasirOf(r) === h.kasir) && (!q || (r.nama + ' ' + r.ket + ' ' + r.invoice + ' ' + r.oleh).toLowerCase().includes(q))).sort(sortTx);
+      const list = rows.filter((r) => (!h.cc || r.cc === h.cc) && (!h.jenis || r.jenis === h.jenis) && (!h.kasir || kasirOf(r) === h.kasir) && exMatch(h.ex, r) && (!q || (r.nama + ' ' + r.ket + ' ' + r.invoice + ' ' + r.oleh).toLowerCase().includes(q))).sort(sortTx);
       const host = $('#hList'); if (!host) return;
       if (!list.length) { host.innerHTML = '<div class="empty"><div class="e">🔍</div>Tidak ada transaksi yang cocok</div>'; return; }
       const sIn = list.reduce((s, r) => s + r.masuk, 0), sOut = list.reduce((s, r) => s + r.keluar, 0), dayTot = {};
@@ -997,6 +1077,7 @@
     const fillK = () => { const names = [...new Set(rows.map(kasirOf).filter((x) => x && x !== '-'))].sort(); if (h.kasir && !names.includes(h.kasir)) names.unshift(h.kasir); $('#hK').innerHTML = '<option value="">Semua kasir & owner</option>' + names.map((n) => '<option' + (n === h.kasir ? ' selected' : '') + '>' + esc(n) + '</option>').join(''); };
     const load = async () => { $('#hList').innerHTML = skeleton(3); try { rows = await getRows(h.from || '0000-00-00', h.to || '9999-12-31'); fillK(); draw(); } catch (e) { $('#hList').innerHTML = errBox(e, load); } };
     $('#hK').onchange = (e) => { h.kasir = e.target.value; draw(); };
+    const hx = $('#hEx'); if (hx) hx.onclick = () => { h.ex = null; hx.remove(); draw(); };
     let t;
     $('#hQ').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { h.q = e.target.value.trim(); h.limit = 120; draw(); }, 200); };
     $('#hCC').onchange = (e) => { h.cc = e.target.value; draw(); };
@@ -1332,6 +1413,13 @@
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '3.5', tgl: 'Desember 2026', judul: 'Semua angka beranda bisa diketuk', isi: [
+      'Arus kas bersih: rumus, rincian per tanggal, dan daftar yang tidak dihitung (mutasi, modal, take profit)',
+      'Pemasukan & Pengeluaran: rincian per sumber / per kategori dengan persentase dan akun yang dipakai',
+      'Omset: pembagian Cash / QRIS dan penjualan per menu',
+      'Laba kotor: omset − HPP = laba per menu; menu dengan HPP di atas target atau resep belum ada ditandai',
+      'Banner shift dan kartu insight bisa diketuk',
+      'Dari setiap rincian bisa langsung membuka transaksinya di Riwayat (filter tambahan tampil sebagai tombol ✕)'] },
     { v: '3.4', tgl: 'Desember 2026', judul: 'Keranjang ringkas & transaksi per kasir', isi: [
       'Keranjang kasir diringkas jadi satu baris (ketuk untuk bayar), dan disembunyikan saat mencari menu, supaya daftar menu tidak tertutup',
       'Setelah memilih menu dari pencarian, kotak cari dikosongkan otomatis untuk menu berikutnya',

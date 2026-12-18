@@ -1,6 +1,6 @@
 /* Service worker: membuat aplikasi bisa dibuka cepat & tetap tampil walau sinyal hilang.
    Data transaksi TIDAK disimpan di sini — selalu diambil langsung dari Google Sheets. */
-const CACHE = 'kas-cafe-v3.4'; // v3.4: keranjang ringkas, transaksi per kasir
+const CACHE = 'kas-cafe-v3.5'; // v3.5: rincian angka beranda
 const SHELL = ['./', 'index.html', 'styles.css', 'printer.js', 'laporan.js', 'app.js', 'config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo.png'];
 
