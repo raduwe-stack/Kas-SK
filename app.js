@@ -246,7 +246,7 @@
       $('#pinErr').innerHTML = '<span class="spinner dark" style="display:inline-block;vertical-align:middle"></span>';
       try {
         const r = await api('login', { pin });
-        Object.assign(S, { token: r.token, role: r.role, exp: r.exp });
+        Object.assign(S, { token: r.token, role: r.role, exp: r.exp }); setSrvTime(r.now);
         LS.set('token', r.token); LS.set('role', r.role); LS.set('exp', r.exp);
         if (r.nama) { S.name = r.nama; LS.set('name', r.nama); }
         if (r.role === 'kasir' && !r.nama && !S.name) askName(start); else start();
@@ -274,11 +274,270 @@
     renderLogin(msg || 'Sesi berakhir. Silakan masukkan PIN lagi.');
   }
   async function logout() {
-    const q = getQueue().length;
-    if (!await confirmBox('Keluar?', q ? 'Masih ada ' + q + ' transaksi belum terkirim; tetap tersimpan di HP ini.' : 'Kamu perlu memasukkan PIN lagi untuk masuk.', 'Keluar', true)) return;
+    const q = getQueue().length + prsMine().length;
+    if (!await confirmBox('Keluar?', q ? 'Masih ada ' + q + ' data (transaksi/presensi) belum terkirim; tetap tersimpan di HP ini dan terkirim saat kamu masuk lagi.' : 'Kamu perlu memasukkan PIN lagi untuk masuk.', 'Keluar', true)) return;
     api('logout').catch(() => { });
     S.token = null; S.role = null; LS.del('token'); LS.del('role'); LS.del('exp');
     renderLogin();
+  }
+
+  /* ============================================================
+     PRESENSI (v4.0) — selfie datang dengan watermark, antre bila tidak ada sinyal
+     ============================================================ */
+  // Jam server dicatat saat login/bootstrap, lalu dihitung maju dengan jam monoton (performance.now),
+  // jadi mengubah jam di HP tidak mengubah jam di watermark.
+  function setSrvTime(now) { if (!now) return; S.tBase = { srv: now, perf: performance.now() }; LS.set('tOff', now - Date.now()); }
+  const srvNow = () => S.tBase ? Math.round(S.tBase.srv + performance.now() - S.tBase.perf) : Date.now() + (LS.get('tOff', 0) || 0);
+  const HARI_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+  const BULAN_L = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+  const jkt = (ms) => { const d = new Date(ms + 7 * 3600e3); return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), w: d.getUTCDay(), h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds() }; };
+  const wmTgl = (ms) => { const t = jkt(ms); return HARI_ID[t.w] + ', ' + t.d + ' ' + BULAN_L[t.m] + ' ' + t.y; };
+  const wmJam = (ms, sec) => { const t = jkt(ms); return pad(t.h) + '.' + pad(t.mi) + (sec ? '.' + pad(t.s) : ''); };
+  const prsBiz = (ms) => { const t = jkt(ms - (jkt(ms).h < ((S.master && S.master.jamGantiHari) || 5) ? 864e5 : 0)); return t.y + '-' + pad(t.m + 1) + '-' + pad(t.d); };
+  const prsQ = () => LS.get('prsQ', []);
+  const prsQSave = (q) => { try { localStorage.setItem('kc2_prsQ', JSON.stringify(q)); return true; } catch (e) { return false; } };
+  const prsMine = () => prsQ().filter((x) => x.nama === S.name);
+  function needPresensi() {
+    const p = S.role === 'kasir' && S.master && S.master.presensi;
+    return !!(p && p.perlu && !prsMine().some((x) => x.tanggal === p.tanggal));
+  }
+  function presensiChip() {
+    const p = S.role === 'kasir' && S.master && S.master.presensi; if (!p) return '';
+    if (prsMine().length) return ' · <span class="prs-chip wait">⏳ presensi belum terkirim</span>';
+    if (p.status === 'Disetujui') return ' · <span class="prs-chip ok">✅ hadir</span>';
+    if (p.status === 'Menunggu') return ' · <span class="prs-chip">📷 presensi menunggu owner</span>';
+    return '';
+  }
+  let prsSending = false;
+  async function flushPresensi(silent) {
+    if (prsSending || !S.token || S.role !== 'kasir') return 0;
+    const mine = prsMine(); if (!mine.length) return 0;
+    prsSending = true; let sent = 0;
+    try {
+      for (const it of mine) {
+        try {
+          const r = await api('presensiKirim', { id: it.id, foto: it.foto, fotoAt: it.fotoAt }, 60000);
+          if (S.master && S.master.presensi && S.master.presensi.tanggal === it.tanggal) S.master.presensi = Object.assign({}, S.master.presensi, { status: r.status, perlu: r.status === 'Ditolak' });
+          sent++;
+        } catch (e) {
+          if (e.network || e.auth) break;
+          toast('Presensi ditolak server: ' + e.message, 'err', 6000);
+        }
+        prsQSave(prsQ().filter((x) => x.id !== it.id));
+      }
+    } finally {
+      prsSending = false;
+      if (sent) { LS.set('master', S.master); if (!silent) toast('Presensi terkirim ✓ menunggu persetujuan owner', 'ok', 3500); if (S.role === 'kasir' && $('#kView') && !$('.sheet')) renderKasir(); }
+    }
+    return sent;
+  }
+  window.addEventListener('online', () => flushPresensi());
+  setInterval(() => flushPresensi(true), 45000);
+
+  function drawWatermark(ctx, w, h, at) {
+    const fs = Math.max(13, Math.round(w / 27)), pd = Math.round(fs * 0.8), lh = Math.round(fs * 1.4), bh = pd * 2 + lh * 3 + fs;
+    const g = ctx.createLinearGradient(0, h - bh, 0, h);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.3, 'rgba(0,0,0,.5)'); g.addColorStop(1, 'rgba(0,0,0,.78)');
+    ctx.fillStyle = g; ctx.fillRect(0, h - bh, w, bh);
+    ctx.fillStyle = '#fff'; ctx.textBaseline = 'top'; ctx.shadowColor = 'rgba(0,0,0,.7)'; ctx.shadowBlur = 3;
+    const y0 = h - pd - lh * 3;
+    ctx.font = '800 ' + Math.round(fs * 1.2) + 'px sans-serif'; ctx.fillText(S.name || 'Karyawan', pd, y0);
+    ctx.font = '600 ' + fs + 'px sans-serif'; ctx.fillText(wmTgl(at), pd, y0 + lh);
+    ctx.fillText(wmJam(at) + ' WIB  ·  Presensi datang', pd, y0 + lh * 2);
+    ctx.font = '700 ' + Math.round(fs * 0.9) + 'px sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText('Kas ' + cafe(), w - pd, pd); ctx.textAlign = 'left'; ctx.shadowBlur = 0;
+  }
+  function prsShot(src, sw, sh, mirror, at) {
+    const k = Math.min(1, 720 / Math.max(sw, sh)), w = Math.round(sw * k), h = Math.round(sh * k);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    if (mirror) { ctx.translate(w, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(src, 0, 0, w, h); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    drawWatermark(ctx, w, h, at);
+    return c.toDataURL('image/jpeg', 0.72);
+  }
+  function openPresensiCam() {
+    if ($('#prsFull') || !S.master) return;
+    const p = S.master.presensi || {}, ditolak = p.status === 'Ditolak';
+    const v = document.createElement('div'); v.id = 'prsFull';
+    v.innerHTML = '<div class="prs-box"><img class="prs-logo" src="icons/logo.png" alt=""><h2>Presensi datang</h2>' +
+      '<p class="muted">' + (ditolak ? 'Foto presensi sebelumnya <b>ditolak owner</b>. Ambil foto selfie lagi.' : 'Halo ' + esc(S.name || '') + ', ambil foto selfie untuk mencatat kehadiran hari ini.') + '</p>' +
+      '<div class="prs-cam"><video id="prsVid" autoplay playsinline muted></video><img id="prsImg" class="hidden" alt="Foto presensi"><div class="prs-msg" id="prsMsg">Membuka kamera…</div></div>' +
+      '<div class="prs-clock num" id="prsClock"></div><div id="prsAct" class="prs-act"></div>' +
+      '<button class="btn btn-ghost btn-sm" id="prsOut" style="margin-top:12px">Bukan saya? Keluar</button></div>';
+    document.body.append(v); document.body.style.overflow = 'hidden';
+    const vid = $('#prsVid', v), img = $('#prsImg', v), msg = $('#prsMsg', v), act = $('#prsAct', v);
+    let stream = null, shot = null, shotAt = 0;
+    const tick = () => { const c = $('#prsClock', v); if (c) c.textContent = wmTgl(srvNow()) + ' · ' + wmJam(srvNow(), true) + ' WIB'; };
+    tick(); const clk = setInterval(tick, 1000);
+    const stop = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
+    const close = () => { stop(); clearInterval(clk); v.remove(); if (!$('.sheet')) document.body.style.overflow = ''; };
+    const say = (t) => { msg.innerHTML = t; msg.classList.toggle('hidden', !t); };
+    const fileBtn = '<label class="btn btn-ghost prs-file">📷 Buka kamera HP<input type="file" accept="image/*" capture="user" hidden></label>';
+    const live = () => {
+      shot = null; img.classList.add('hidden'); vid.classList.remove('hidden');
+      act.innerHTML = stream ? '<button class="btn btn-primary" id="prsSnap">📸 Ambil foto</button>' : fileBtn;
+      bindFile();
+      const sn = $('#prsSnap', act); if (sn) sn.onclick = () => {
+        if (!vid.videoWidth) return toast('Kamera belum siap, tunggu sebentar', 'warn');
+        shotAt = srvNow(); shot = prsShot(vid, vid.videoWidth, vid.videoHeight, true, shotAt); preview();
+      };
+    };
+    const preview = () => {
+      img.src = shot; img.classList.remove('hidden'); vid.classList.add('hidden'); say('');
+      act.innerHTML = '<button class="btn btn-ghost" id="prsRe">Ulangi</button><button class="btn btn-primary" id="prsGo">Kirim presensi</button>';
+      $('#prsRe', act).onclick = () => { if (!stream) { img.classList.add('hidden'); say('Ambil foto selfie dengan kamera depan.'); } live(); };
+      $('#prsGo', act).onclick = send;
+    };
+    const bindFile = () => {
+      const inp = $('input[type=file]', act); if (!inp) return;
+      inp.onchange = () => {
+        const f = inp.files && inp.files[0]; if (!f) return;
+        if (f.lastModified && Math.abs(Date.now() - f.lastModified) > 10 * 60e3) { inp.value = ''; return say('Foto harus diambil langsung dari kamera <b>sekarang</b>, bukan dari galeri.'); }
+        const u = URL.createObjectURL(f), im = new Image();
+        im.onload = () => { URL.revokeObjectURL(u); shotAt = srvNow(); shot = prsShot(im, im.naturalWidth, im.naturalHeight, false, shotAt); preview(); };
+        im.onerror = () => say('Foto tidak bisa dibaca. Coba lagi.');
+        im.src = u;
+      };
+    };
+    const send = async () => {
+      const item = { id: 'PRS' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase(), nama: S.name, fotoAt: shotAt, tanggal: prsBiz(shotAt), foto: shot };
+      if (!prsQSave(prsQ().concat([item]))) return toast('Memori HP penuh, foto tidak bisa disimpan. Coba lagi.', 'err');
+      close();
+      const n = await flushPresensi(true);
+      if (n) toast('Presensi terkirim ✓ menunggu persetujuan owner', 'ok', 3500);
+      else toast('Tidak ada sinyal. Foto presensi tersimpan dan terkirim otomatis saat sinyal kembali.', 'warn', 5000);
+      if ($('#kView')) renderKasir();
+    };
+    $('#prsOut', v).onclick = () => { close(); logout(); };
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 960 } }, audio: false })
+        .then((st) => { if (!document.body.contains(v)) return st.getTracks().forEach((t) => t.stop()); stream = st; vid.srcObject = st; say(''); live(); })
+        .catch(() => { say('Kamera tidak bisa dibuka di sini. Pakai tombol <b>Buka kamera HP</b>, lalu foto selfie.'); live(); });
+    } else { say('Pakai tombol <b>Buka kamera HP</b>, lalu foto selfie.'); live(); }
+  }
+
+  /* ---------- Owner: verifikasi & rekap ---------- */
+  const prsFotoCache = {};
+  const telatTxt = (m) => m >= 1440 ? Math.floor(m / 1440) + ' hari' : m >= 60 ? Math.floor(m / 60) + ' jam ' + (m % 60 ? m % 60 + ' mnt' : '') : m + ' menit';
+  const prsKode = { '1': ['Hadir', 'ok'], i: ['Izin', 'info'], s: ['Sakit', 'info'], a: ['Tidak hadir', 'bad'] };
+  async function openPresensi(tab) {
+    let mode = tab || ((S.master.presensiMenunggu || 0) ? 'tunggu' : 'rekap'), bulan = bizToday().slice(0, 7), url = '';
+    const m = openSheet('<h3>Presensi karyawan</h3><div class="seg" id="pMode" style="margin-bottom:12px"><button data-pm="tunggu">Menunggu</button><button data-pm="semua">Semua foto</button><button data-pm="rekap">Rekap bulan</button></div><div id="pBody"></div>', { onClose: () => { if (S.role === 'owner' && S.tab === 'home' && !$('.sheet')) viewHome(); } });
+    const body = $('#pBody', m.el);
+    const monthNav = () => '<div class="prs-month"><button class="icon-btn" data-mon="-1">‹</button><b>' + esc(monthLabel(bulan)) + '</b><button class="icon-btn" data-mon="1"' + (bulan >= bizToday().slice(0, 7) ? ' disabled' : '') + '>›</button></div>';
+    const card = (r) => '<div class="card prs-card" data-id="' + esc(r.id) + '"><button class="prs-ph" data-big="' + esc(r.id) + '"><span class="faint">' + (r.dihapus ? 'foto sudah dihapus (lebih dari 3 bulan)' : 'memuat foto…') + '</span></button>' +
+      '<div class="prs-info"><div><b>' + esc(r.nama) + '</b> <span class="prs-st ' + (r.status === 'Disetujui' ? 'ok' : r.status === 'Ditolak' ? 'bad' : '') + '">' + esc(r.status) + '</span></div>' +
+      '<div class="faint" style="font-size:13px">' + esc(dayLabel(r.tanggal)) + ' · datang <b class="num">' + esc(r.jam) + '</b></div>' +
+      (r.telat ? '<div class="prs-late">⚠️ terkirim terlambat ' + esc(telatTxt(r.telat)) + ' (jam kirim ' + esc(String(r.kirim).slice(11)) + ')</div>' : '') +
+      '<div class="prs-btns">' + (r.status !== 'Ditolak' ? '<button class="btn btn-ghost btn-sm" data-v="Ditolak">Tolak</button>' : '') + (r.status !== 'Disetujui' ? '<button class="btn btn-primary btn-sm" data-v="Disetujui">Setujui</button>' : '') + '</div></div></div>';
+    const loadFotos = async () => {
+      const els = $$('.prs-ph', body);
+      for (const el of els) {
+        const id = el.dataset.big;
+        if (!document.body.contains(el)) return;
+        if (/dihapus/.test(el.textContent)) continue;
+        try {
+          if (!prsFotoCache[id]) { const r = await api('presensiFoto', { id }); prsFotoCache[id] = r.foto || ''; }
+          if (prsFotoCache[id]) el.innerHTML = '<img src="' + prsFotoCache[id] + '" alt="Foto presensi">'; else el.innerHTML = '<span class="faint">foto sudah dihapus</span>';
+        } catch (e) { el.innerHTML = '<span class="faint">foto gagal dimuat</span>'; }
+      }
+    };
+    const draw = async () => {
+      $$('#pMode button', m.el).forEach((b) => b.classList.toggle('on', b.dataset.pm === mode));
+      body.innerHTML = (mode === 'semua' ? monthNav() : '') + skeleton(2);
+      try {
+        if (mode === 'rekap') return drawRekap();
+        const r = await api('presensiList', mode === 'tunggu' ? { status: 'Menunggu' } : { bulan });
+        url = r.url;
+        if (mode === 'tunggu') { S.master.presensiMenunggu = r.list.length; LS.set('master', S.master); }
+        body.innerHTML = (mode === 'semua' ? monthNav() : '') + (r.list.length ? r.list.map(card).join('') :
+          '<div class="empty"><div class="e">' + (mode === 'tunggu' ? '✅' : '📷') + '</div><b>' + (mode === 'tunggu' ? 'Tidak ada presensi yang menunggu' : 'Belum ada foto presensi bulan ini') + '</b></div>') +
+          (mode === 'tunggu' && r.list.length ? '<p class="faint" style="font-size:12px;margin:8px 2px 0">Hadir dihitung setelah kamu tekan <b>Setujui</b>. Ketuk foto untuk memperbesar.</p>' : '');
+        loadFotos();
+      } catch (e) { body.innerHTML = errBox(e, draw); }
+    };
+    const drawRekap = async () => {
+      body.innerHTML = monthNav() + skeleton(2);
+      let rk;
+      try { rk = await api('presensiRekap', { bulan }); } catch (e) { body.innerHTML = monthNav() + errBox(e, drawRekap); return; }
+      if (mode !== 'rekap') return;
+      const pc = (v) => (v * 100).toFixed(1).replace('.', ',') + '%';
+      body.innerHTML = monthNav() + (rk.karyawan.length ? '<div class="card" style="padding:4px 14px">' +
+        '<div class="prs-row head"><span>Nama</span><span>Hadir</span><span>I</span><span>S</span><span>A</span></div>' +
+        rk.karyawan.map((k, i) => '<button class="prs-row" data-k="' + i + '"><span><b>' + esc(k.nama) + '</b><small class="faint">' + pc(k.persen) + ' dari total hadir</small></span><b class="num up">' + k.hadir + '</b><span class="num">' + k.izin + '</span><span class="num">' + k.sakit + '</span><span class="num down">' + k.alpa + '</span></button>').join('') + '</div>' :
+        '<div class="empty"><div class="e">📋</div><b>Belum ada data bulan ini</b></div>') +
+        '<p class="faint" style="font-size:12px;margin:10px 2px">I = izin, S = sakit, A = tidak hadir. Izin & sakit diketik owner di sheet <b>' + esc(rk.sheet) + '</b> (huruf i atau s); aplikasi tidak menimpanya. Ketuk nama untuk rincian & PDF.</p>' +
+        '<a class="btn btn-ghost" style="text-decoration:none" href="' + esc(rk.url) + '" target="_blank" rel="noopener">📄 Buka spreadsheet Presensi SK</a>';
+      $$('.prs-row[data-k]', body).forEach((b) => { b.onclick = () => openPrsKaryawan(rk, rk.karyawan[+b.dataset.k]); });
+    };
+    m.el.addEventListener('click', async (e) => {
+      const pm = e.target.closest('[data-pm]'); if (pm) { mode = pm.dataset.pm; return draw(); }
+      const mo = e.target.closest('[data-mon]'); if (mo) { const d = parseYmd(bulan + '-01'); d.setMonth(d.getMonth() + Number(mo.dataset.mon)); bulan = ymd(d).slice(0, 7); return mode === 'rekap' ? drawRekap() : draw(); }
+      const big = e.target.closest('[data-big]'); if (big && prsFotoCache[big.dataset.big]) { openSheet('<img src="' + prsFotoCache[big.dataset.big] + '" alt="Foto presensi" style="width:100%;border-radius:14px">'); return; }
+      const vb = e.target.closest('[data-v]'); if (!vb) return;
+      const c = vb.closest('.prs-card'), id = c.dataset.id;
+      busy(vb, true);
+      try {
+        const r = await api('presensiVerify', { id, status: vb.dataset.v });
+        S.master.presensiMenunggu = r.pending; LS.set('master', S.master);
+        toast(vb.dataset.v === 'Disetujui' ? 'Disetujui · dihitung hadir' : 'Ditolak · karyawan diminta foto ulang', 'ok');
+        if (mode === 'tunggu') { c.remove(); if (!$('.prs-card', body)) draw(); } else draw();
+      } catch (e2) { busy(vb, false); toast(e2.message, 'err', 4000); }
+    });
+    draw();
+  }
+  function openPrsKaryawan(rk, k) {
+    const byTgl = Object.fromEntries(k.hari.map((h) => [h.tgl, h]));
+    const rows = [];
+    for (let dd = 1; dd <= rk.hari; dd++) {
+      const tgl = rk.bulan + '-' + pad(dd), h = byTgl[tgl];
+      if (h) rows.push('<div class="prs-day"><span>' + esc(dayLabel(tgl)) + '</span><b class="' + ((prsKode[h.kode] || [])[1] || '') + '">' + esc((prsKode[h.kode] || [h.kode.toUpperCase()])[0]) + (h.jam ? ' · ' + esc(h.jam.replace(':', '.')) : '') + '</b></div>');
+    }
+    const m = openSheet('<h3>' + esc(k.nama) + '</h3><div class="faint" style="margin:-6px 0 12px">' + esc(monthLabel(rk.bulan)) + '</div>' +
+      '<div class="grid2" style="grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px">' + [['Hadir', k.hadir, 'up'], ['Izin', k.izin, ''], ['Sakit', k.sakit, ''], ['Tidak hadir', k.alpa, 'down']].map(([l, v, c]) => '<div class="card" style="padding:10px;text-align:center"><div class="num ' + c + '" style="font-size:20px;font-weight:800">' + v + '</div><div class="faint" style="font-size:11.5px">' + l + '</div></div>').join('') + '</div>' +
+      '<div class="card" style="padding:2px 14px;margin-bottom:12px">' + (rows.join('') || '<div class="empty">Belum ada catatan</div>') + '</div>' +
+      '<button class="btn btn-primary" id="pkPdf">📄 Unduh PDF untuk karyawan</button>');
+    $('#pkPdf', m.el).onclick = () => openPrsPdf(rk, k);
+  }
+  function openPrsPdf(rk, k) {
+    const byTgl = Object.fromEntries(k.hari.map((h) => [h.tgl, h])), set = (S.master && S.master.settings) || {};
+    let tr = '';
+    for (let dd = 1; dd <= rk.hari; dd++) {
+      const tgl = rk.bulan + '-' + pad(dd), d = parseYmd(tgl), h = byTgl[tgl];
+      const ket = h ? (prsKode[h.kode] || [h.kode.toUpperCase()])[0] : '–';
+      tr += '<tr' + (h && h.kode === 'a' ? ' style="color:#b91c1c"' : '') + '><td>' + dd + '</td><td>' + HARI_ID[d.getDay()] + '</td><td>' + esc(ket) + '</td><td>' + (h && h.jam ? esc(h.jam.replace(':', '.')) : '') + '</td></tr>';
+    }
+    const box = (l, v) => '<div style="flex:1;border:1px solid #d6d3c4;border-radius:8px;padding:8px;text-align:center"><div style="font-size:18pt;font-weight:800">' + v + '</div><div style="font-size:8.5pt;color:#555">' + l + '</div></div>';
+    const html = '<div class="rpt"><div class="page" style="width:210mm;min-height:297mm;background:#fff;color:#111;padding:14mm 16mm;box-sizing:border-box;font-family:Arial,Helvetica,sans-serif;font-size:9.5pt;display:flex;flex-direction:column">' +
+      '<div style="display:flex;align-items:center;gap:12px;border-bottom:2px solid #06413D;padding-bottom:8px"><img src="icons/logo.png" alt="" style="width:46px;height:46px;object-fit:contain"><div style="flex:1"><div style="font-size:15pt;font-weight:800;color:#06413D">' + esc(cafe()) + '</div><div style="color:#555">' + esc(set.notaAlamat || '') + '</div></div><div style="text-align:right"><div style="font-size:12pt;font-weight:800">REKAP PRESENSI</div><div>' + esc(monthLabel(rk.bulan)) + '</div></div></div>' +
+      '<div style="margin:10px 0 8px;font-size:11pt">Nama karyawan: <b>' + esc(k.nama) + '</b></div>' +
+      '<div style="display:flex;gap:8px;margin-bottom:10px">' + box('Hadir', k.hadir) + box('Izin', k.izin) + box('Sakit', k.sakit) + box('Tidak hadir', k.alpa) + box('% dari total hadir', (k.persen * 100).toFixed(1).replace('.', ',') + '%') + '</div>' +
+      '<table style="width:100%;border-collapse:collapse" class="prs-tbl"><thead><tr><th style="width:9%">Tgl</th><th style="width:18%">Hari</th><th>Keterangan</th><th style="width:22%">Jam datang</th></tr></thead><tbody>' + tr + '</tbody></table>' +
+      '<div style="margin-top:auto;padding-top:10px;color:#666;font-size:8pt">Hadir = presensi selfie yang disetujui owner. Izin & sakit dicatat owner. Dicetak ' + esc(dayLabel(bizToday())) + ' dari aplikasi Kas-SK.</div></div></div>';
+    printView('Rekap presensi ' + k.nama + ' ' + monthLabel(rk.bulan), html);
+  }
+  function printView(title, html) {
+    const v = document.createElement('div'); v.id = 'rptView';
+    v.innerHTML = '<div class="rpt-bar"><button class="rpt-back">← Kembali</button><b>' + esc(title) + '</b><button class="rpt-print">Simpan PDF</button></div>' +
+      '<div class="rpt-hint">Tekan <b>Simpan PDF</b>, lalu pilih <b>Simpan sebagai PDF</b> dengan ukuran kertas <b>A4</b>.</div><div class="rpt-wrap"><div class="rpt-scale">' + html + '</div></div>';
+    document.body.append(v); document.body.style.overflow = 'hidden';
+    const fit = () => {
+      const sc = $('.rpt-scale', v), pg = $('.rpt', v); if (!pg) return;
+      const w = 210 * 3.7795, k = Math.min(1, (window.innerWidth - 16) / w);
+      sc.style.transform = 'scale(' + k + ')'; sc.style.width = w + 'px'; sc.style.marginLeft = Math.max(8, (window.innerWidth - w * k) / 2) + 'px';
+      sc.style.height = (pg.offsetHeight * k) + 'px';
+    };
+    const close = () => { v.remove(); document.body.classList.remove('printing'); if (!$('.sheet')) document.body.style.overflow = ''; window.removeEventListener('resize', fit); };
+    $('.rpt-back', v).onclick = close;
+    fit(); window.addEventListener('resize', fit);
+    $('.rpt-print', v).onclick = () => {
+      const old = document.title; document.title = title;
+      document.body.classList.add('printing');
+      const after = () => { document.body.classList.remove('printing'); document.title = old; window.removeEventListener('afterprint', after); };
+      window.addEventListener('afterprint', after);
+      setTimeout(() => { window.print(); setTimeout(after, 1500); }, 60);
+    };
   }
 
   /* ============================================================
@@ -295,10 +554,10 @@
       const had = !!S.master && !!$('#view');
       const m = await api('bootstrap');
       if (m.saldo === undefined && S.master && S.master.saldo) m.saldo = S.master.saldo;
-      S.master = m; LS.set('master', m);
+      S.master = m; LS.set('master', m); setSrvTime(m.now);
       // pemilik yang layarnya sudah tampil: cukup segarkan view aktif tanpa membangun ulang seluruh layar
       if (had && S.role === 'owner') rerender(S.tab, () => showTab(S.tab, true))(); else route();
-      flush();
+      flush(); flushPresensi();
     } catch (e) {
       if (e.auth) return;
       if (S.master) { toast('Mode offline — menampilkan data terakhir', 'warn'); route(); }
@@ -430,13 +689,14 @@
   function renderKasir() {
     destroyCharts();
     const sh = S.master.shift;
-    app.innerHTML = '<div class="topbar"><div class="tb-brand"><img class="tb-logo" src="icons/logo.png" alt=""><div><div class="sub">' + esc(dayLabel(bizToday())) + (sh && sh.tanggal !== todayStr() ? ' · shift berjalan' : '') + ' · <button class="ver-link" id="kVer">v' + esc(VERSI[0].v) + '</button></div><h1>Halo' + (S.name ? ', ' + esc(S.name) : '') + ' 👋</h1></div></div>' +
+    app.innerHTML = '<div class="topbar"><div class="tb-brand"><img class="tb-logo" src="icons/logo.png" alt=""><div><div class="sub">' + esc(dayLabel(bizToday())) + (sh && sh.tanggal !== todayStr() ? ' · shift berjalan' : '') + presensiChip() + ' · <button class="ver-link" id="kVer">v' + esc(VERSI[0].v) + '</button></div><h1>Halo' + (S.name ? ', ' + esc(S.name) : '') + ' 👋</h1></div></div>' +
       '<div style="display:flex;gap:8px"><button class="icon-btn" id="kSync">' + I.sync + '<span class="badge-dot q-badge hidden">0</span></button><button class="icon-btn" id="kOut">' + I.out + '</button></div></div>' +
       '<div id="kView"></div>' +
       (sh ? '<nav class="nav"><div class="nav-inner k4">' + [['jual', I.cart, 'Jual'], ['kas', I.wallet, 'Kas Kecil'], ['jatah', I.cup, 'Jatah'], ['tutup', I.lock, 'Tutup Shift']]
         .map(([k, ic, l]) => '<button class="nav-btn' + (S.ktab === k ? ' on' : '') + '" data-k="' + k + '">' + ic + '<span>' + l + '</span></button>').join('') + '</div></nav>' : '');
     updateBadge();
     $('#kOut').onclick = logout;
+    if (needPresensi()) setTimeout(openPresensiCam, 50);
     $('#kVer').onclick = openVersi;
     $('#kSync').onclick = async () => { await flush(); await reloadMaster(); renderKasir(); };
     const nav = $('.nav-inner'); if (nav) nav.onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { S.ktab = b.dataset.k; renderKasir(); } };
@@ -1064,6 +1324,7 @@
     const shiftNow = S.master.shift;
     const recent = rows.filter((x) => x.tanggal >= r.from && x.tanggal <= r.to).sort(sortTx).slice(0, 6);
     $('#homeBody').innerHTML =
+      ((S.master.presensiMenunggu || 0) ? '<button class="alert" id="goPrs">📷 <span style="flex:1"><b>' + S.master.presensiMenunggu + ' presensi</b> menunggu verifikasi</span><span class="link">Lihat ›</span></button>' : '') +
       (pend ? '<button class="alert" id="goShift">💰 <span style="flex:1"><b>' + pend + ' setoran</b> menunggu kamu terima</span><span class="link">Lihat ›</span></button>' : '') +
       (shiftNow ? '<button class="alert green" id="goShift2">🟢 <span style="flex:1">Shift sedang buka sejak ' + esc((shiftNow.dibuka || '').slice(11)) + ' oleh ' + esc(shiftNow.kasir) + '</span><span class="rk-chev">›</span></button>' : '') +
       (shiftNow && shiftNow.modal != null && shiftNow.modal !== S.master.settings.modalLaci ? '<div class="alert red">⚠️ <span>Modal awal shift ' + rp(shiftNow.modal) + ' (' + (shiftNow.modal < S.master.settings.modalLaci ? 'kurang ' : 'lebih ') + rp(Math.abs(shiftNow.modal - S.master.settings.modalLaci)) + ')' + (shiftNow.catatan ? ': ' + esc(shiftNow.catatan.replace(/^Modal awal \d+: /, '')) : '') + '</span></div>' : '') +
@@ -1092,6 +1353,7 @@
     $('#recent').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(rows.find((x) => x.id === b.dataset.id), rows); };
     $$('[data-akun]', $('#homeBody')).forEach((b) => { b.onclick = () => openAkun(b.dataset.akun); });
     const g = $('#goShift'); if (g) g.onclick = openShifts;
+    const gp = $('#goPrs'); if (gp) gp.onclick = () => openPresensi('tunggu');
     const g2 = $('#goShift2'); if (g2) g2.onclick = openShifts;
     $$('[data-rk]', $('#homeBody')).forEach((b) => { b.onclick = (e) => { e.stopPropagation(); const k = b.dataset.rk;
       if (k === 'hpp') return openHpp();
@@ -1338,6 +1600,7 @@
     $('#view').innerHTML = '<div class="screen">' +
       '<div class="section-title" style="margin-top:6px"><h2>Operasional</h2></div><div class="card" style="padding:2px 16px">' +
       row('shift', '💰 Shift & setoran', (S.master.pendingDeposits || 0) + ' setoran menunggu diterima') +
+      row('presensi', '🧑‍🍳 Presensi karyawan', (S.master.presensiMenunggu || 0) + ' menunggu verifikasi · rekap bulanan & PDF') +
       row('kas', '👛 Kas kecil', 'Saldo ' + rp((S.master.saldo && S.master.saldo.akun['Kas Kecil']) || 0) + ' dari ' + rp(set.saldoKasKecil)) +
       row('stokbb', '🧺 Stok bahan baku', 'Sisa saat ini = masuk − terpakai resep') +
       row('stok', '📦 Stok opname', 'Akhir bulan, per bahan') + '</div>' +
@@ -1358,6 +1621,7 @@
       const b = e.target.closest('[data-set]'); if (!b) return;
       const k = b.dataset.set;
       if (k === 'shift') return openShifts();
+      if (k === 'presensi') return openPresensi();
       if (k === 'kas') return openKasKecil();
       if (k === 'stokbb') return openStokBahan();
       if (k === 'stok') return openStock();
@@ -1466,6 +1730,14 @@
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '4.0', tgl: 'Desember 2026', judul: 'Presensi karyawan dengan foto selfie', isi: [
+      'Karyawan wajib foto selfie saat masuk pertama setiap hari kerja; foto diberi watermark nama, tanggal & jam',
+      'Jam di foto memakai jam server (bukan jam HP) dan dicatat saat foto diambil',
+      'Tidak ada sinyal: foto tersimpan di HP dan terkirim otomatis saat sinyal kembali (owner melihat tanda "terkirim terlambat")',
+      'Owner: menu Presensi karyawan — Setujui / Tolak, lihat semua foto per bulan; peringatan di Beranda bila ada yang menunggu',
+      'Data di spreadsheet terpisah "Presensi SK": log presensi + 1 sheet per bulan (nama × tanggal, 1 = hadir, a = tidak hadir; owner boleh mengetik i / s)',
+      'Rekap bulan per karyawan + PDF A4 untuk dikirim ke karyawan',
+      'Foto presensi dihapus otomatis setelah 3 bulan; angka kehadiran tetap tersimpan'] },
     { v: '3.6', tgl: 'Desember 2026', judul: 'Posisi uang lengkap per bulan & aplikasi lebih cepat', isi: [
       'Rincian Laci, QRIS/bank, Kas kecil & Brankas kini menampilkan SEMUA transaksi, dipilih per bulan (‹ ›)',
       'Ringkasan bulan: saldo awal + masuk − keluar = saldo akhir; per tanggal tampil saldo akhir hari',
