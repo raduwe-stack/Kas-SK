@@ -1413,6 +1413,8 @@
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '3.5.1', tgl: 'Desember 2026', judul: 'Perbaikan cetak nota di HP lama', isi: [
+      'Data ke printer Bluetooth dikirim per 20 byte supaya nota tidak rusak/terpotong di HP lama (mis. Samsung keluaran 2015)'] },
     { v: '3.5', tgl: 'Desember 2026', judul: 'Semua angka beranda bisa diketuk', isi: [
       'Arus kas bersih: rumus, rincian per tanggal, dan daftar yang tidak dihitung (mutasi, modal, take profit)',
       'Pemasukan & Pengeluaran: rincian per sumber / per kategori dengan persentase dan akun yang dipakai',

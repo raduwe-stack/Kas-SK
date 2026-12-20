@@ -157,13 +157,15 @@
   }
   async function writeBle(bytes) {
     if (!st.ch && !await reconnect()) { const e = new Error('Printer belum tersambung.'); e.code = 'NOCONN'; throw e; }
-    const ch = st.ch, chunk = 100, noResp = !!ch.properties.writeWithoutResponse;
+    // 20 byte per kiriman: batas aman BLE (MTU 23) di semua HP. HP lama (mis. Samsung 2015)
+    // tidak menaikkan MTU, jadi kiriman lebih besar terpotong dan nota jadi rusak/acak.
+    const ch = st.ch, chunk = 20, noResp = !!ch.properties.writeWithoutResponse;
     for (let i = 0; i < bytes.length; i += chunk) {
       const part = bytes.slice(i, i + chunk);
       if (noResp && ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(part);
       else if (ch.writeValueWithResponse) await ch.writeValueWithResponse(part);
       else await ch.writeValue(part);
-      await new Promise((r) => setTimeout(r, noResp ? 22 : 4));
+      await new Promise((r) => setTimeout(r, noResp ? 25 : 4));
     }
   }
 
