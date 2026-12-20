@@ -1413,6 +1413,9 @@
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '3.5.2', tgl: 'Desember 2026', judul: 'Pesan jelas saat printer gagal disambungkan', isi: [
+      'Tombol Sambungkan printer tidak lagi diam tanpa kabar: penyebab & solusinya ditampilkan (browser tidak mendukung, Bluetooth/Lokasi mati, izin ditolak, printer tersambung ke HP lain)',
+      'Batas waktu 20 detik saat menyambung ke printer'] },
     { v: '3.5.1', tgl: 'Desember 2026', judul: 'Perbaikan cetak nota di HP lama', isi: [
       'Data ke printer Bluetooth dikirim per 20 byte supaya nota tidak rusak/terpotong di HP lama (mis. Samsung keluaran 2015)'] },
     { v: '3.5', tgl: 'Desember 2026', judul: 'Semua angka beranda bisa diketuk', isi: [
@@ -1789,7 +1792,7 @@
       if (con) {
         busy(con, true, 'Mencari printer…');
         try { const n = await KasPrinter.connect(); toast(n + ' tersambung', 'ok'); draw(); if (onReady) { m.close(); onReady(); } }
-        catch (ex) { busy(con, false); if (ex.name !== 'NotFoundError') toast(ex.message || 'Gagal menyambung', 'err', 5000); }
+        catch (ex) { busy(con, false); if (!ex.batal) confirmBox('Printer belum tersambung', ex.message || 'Gagal menyambung', 'OK', false, true); }
         return;
       }
       const t = e.target.closest('#prTest');

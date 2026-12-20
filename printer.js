@@ -132,16 +132,40 @@
   async function attach(device) {
     st.device = device;
     device.addEventListener('gattserverdisconnected', () => { st.ch = null; emit(); });
-    const server = await device.gatt.connect();
-    st.ch = await findWritable(server);
+    const server = await withTimeout(device.gatt.connect(), 20000);
+    st.ch = await withTimeout(findWritable(server), 20000);
     saveCfg({ nama: device.name || 'Printer', id: device.id });
     emit();
     return device.name || 'Printer';
   }
+  // Batas waktu supaya tombol tidak diam tanpa kabar (mis. HP lama yang macet saat menyambung)
+  function withTimeout(p, ms) {
+    let t; const to = new Promise((_, rej) => { t = setTimeout(() => { const e = new Error('TIMEOUT'); e.name = 'TimeoutError'; rej(e); }, ms); });
+    return Promise.race([p, to]).finally(() => clearTimeout(t));
+  }
+  const SARAN = ' Atau pilih cara "Lewat RawBT".';
+  // Ubah error Bluetooth jadi pesan yang dimengerti kasir. e.batal = kasir sendiri menutup daftar printer.
+  function pesanError(e) {
+    const m = String(e && e.message || ''), n = e && e.name;
+    let out;
+    if (n === 'NotFoundError' && /cancel/i.test(m)) { out = new Error('Batal memilih printer'); out.batal = true; return out; }
+    if (n === 'TimeoutError') out = new Error('Printer tidak menjawab. Pastikan printer menyala, dekat dengan HP, dan tidak sedang tersambung ke HP lain, lalu coba lagi.' + SARAN);
+    else if (/adapter|not available|unavailable/i.test(m)) out = new Error('Bluetooth HP mati atau tidak bisa dipakai browser. Nyalakan Bluetooth & Lokasi (GPS), lalu coba lagi.' + SARAN);
+    else if (/disabled|not supported|NotSupported|globally/i.test(m + ' ' + n)) out = new Error('Browser ini tidak bisa menyambung ke printer. Buka Kas-SK lewat Chrome.' + SARAN);
+    else if (n === 'SecurityError' || n === 'NotAllowedError') out = new Error('Izin Bluetooth/Lokasi untuk browser ditolak. Izinkan di Pengaturan HP, lalu coba lagi.' + SARAN);
+    else if (n === 'NetworkError') out = new Error('Gagal tersambung ke printer. Matikan lalu nyalakan printer, pastikan tidak tersambung ke HP lain, lalu coba lagi.' + SARAN);
+    else out = new Error('Printer tidak bisa disambungkan di HP/browser ini (' + (n || 'Error') + (m ? ': ' + m : '') + '). Coba buka lewat Chrome, nyalakan Bluetooth & Lokasi.' + SARAN);
+    return out;
+  }
   async function connect() {
-    if (!supported()) throw new Error('HP ini tidak mendukung Bluetooth dari browser. Pakai Chrome di Android, atau pilih cara "Lewat aplikasi RawBT".');
-    const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
-    return attach(device);
+    if (!supported()) throw new Error('Browser ini tidak mendukung Bluetooth langsung. Buka Kas-SK lewat Chrome.' + SARAN);
+    try {
+      if (navigator.bluetooth.getAvailability && !(await navigator.bluetooth.getAvailability())) {
+        const e = new Error('Bluetooth adapter not available'); e.name = 'NotFoundError'; throw e;
+      }
+      const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: SERVICES });
+      return await attach(device);
+    } catch (e) { st.ch = null; emit(); throw pesanError(e); }
   }
   async function reconnect() {
     if (st.ch) return true;
