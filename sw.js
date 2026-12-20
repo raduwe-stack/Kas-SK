@@ -1,6 +1,6 @@
 /* Service worker: membuat aplikasi bisa dibuka cepat & tetap tampil walau sinyal hilang.
    Data transaksi TIDAK disimpan di sini — selalu diambil langsung dari Google Sheets. */
-const CACHE = 'kas-cafe-v3.5.2'; // v3.5.2: pesan error sambung printer
+const CACHE = 'kas-cafe-v3.6'; // v3.6: posisi uang per bulan, data tampil cepat
 const SHELL = ['./', 'index.html', 'styles.css', 'printer.js', 'laporan.js', 'app.js', 'config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo.png'];
 

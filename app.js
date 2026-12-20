@@ -207,7 +207,10 @@
   function updateBadge() { const n = getQueue().length; $$('.q-badge').forEach((b) => { b.textContent = n; b.classList.toggle('hidden', !n); }); }
   window.addEventListener('online', () => flush());
   setInterval(() => flush(true), 30000);
-  const invalidate = () => { S.cache = {}; };
+  // v3.6: data lama tidak dibuang, hanya ditandai basi -> tetap bisa tampil sambil diperbarui di belakang
+  const invalidate = () => { for (const k in S.cache) S.cache[k].t = 0; const sn = LS.get('snap', null); if (sn) { sn.t = 0; try { LS.set('snap', sn); } catch (e) { /* */ } } };
+  // buang transaksi tertentu dari data tersimpan (setelah dihapus) agar tidak sempat muncul lagi
+  const dropCached = (pred) => { for (const k in S.cache) S.cache[k].rows = S.cache[k].rows.filter((x) => !pred(x)); const sn = LS.get('snap', null); if (sn) { sn.rows = sn.rows.filter((x) => !pred(x)); try { LS.set('snap', sn); } catch (e) { /* */ } } };
 
   /* ---------------- Foto nota (dikompres di HP) ---------------- */
   function compressPhoto(file) {
@@ -283,11 +286,19 @@
      ============================================================ */
   async function start() {
     document.onkeydown = null;
-    if (!S.master) app.innerHTML = '<div class="screen">' + skeleton(4) + '</div>'; else route();
+    if (!S.master) {
+      app.innerHTML = '<div class="screen">' + skeleton(4) + '</div>';
+      // pemilik: data beranda diambil bersamaan dengan data pembuka (tidak menunggu bergantian)
+      if (S.role === 'owner') { const r = periodRange(), c = compareRange(r); fetchRows(c.prev.from < r.from ? c.prev.from : r.from, r.to, true).catch(() => { }); }
+    } else route();
     try {
+      const had = !!S.master && !!$('#view');
       const m = await api('bootstrap');
+      if (m.saldo === undefined && S.master && S.master.saldo) m.saldo = S.master.saldo;
       S.master = m; LS.set('master', m);
-      route(); flush();
+      // pemilik yang layarnya sudah tampil: cukup segarkan view aktif tanpa membangun ulang seluruh layar
+      if (had && S.role === 'owner') rerender(S.tab, () => showTab(S.tab, true))(); else route();
+      flush();
     } catch (e) {
       if (e.auth) return;
       if (S.master) { toast('Mode offline — menampilkan data terakhir', 'warn'); route(); }
@@ -788,7 +799,7 @@
   function topbar(title, sub) {
     $('#top').innerHTML = '<div class="topbar"><div class="tb-brand"><img class="tb-logo" src="icons/logo.png" alt=""><div><div class="sub">' + esc(sub || '') + '</div><h1>' + esc(title) + '</h1></div></div><button class="icon-btn" id="tSync">' + I.sync + '<span class="badge-dot q-badge hidden">0</span></button></div>';
     updateBadge();
-    $('#tSync').onclick = async (e) => { const b = e.currentTarget; b.style.animation = 'spin 1s linear infinite'; await flush(); invalidate(); await reloadMaster(); await showTab(S.tab, true); b.style.animation = ''; };
+    $('#tSync').onclick = async (e) => { const b = e.currentTarget; b.style.animation = 'spin 1s linear infinite'; await flush(); S.cache = {}; LS.del('snap'); await Promise.all([reloadMaster(), showTab(S.tab, true)]); b.style.animation = ''; };
   }
   function showTab(tab, keep) {
     S.tab = tab; destroyCharts();
@@ -828,14 +839,55 @@
     return '<div class="chips" id="pChips">' + PERIODS.map(([k, l]) => '<button class="chip' + (S.period === k ? ' on' : '') + '" data-p="' + k + '">' + l + '</button>').join('') + '</div>' +
       '<div class="row2' + (S.period === 'custom' ? '' : ' hidden') + '" style="margin-top:6px"><input type="date" class="input" id="pFrom" value="' + esc(S.custom.from || periodRange().from) + '"><input type="date" class="input" id="pTo" value="' + esc(S.custom.to || periodRange().to) + '"></div>';
   }
-  async function getRows(from, to) {
-    const key = from + '|' + to, now = Date.now();
-    if (S.cache[key] && now - S.cache[key].t < 60000) return S.cache[key].rows;
-    for (const k in S.cache) { const [f, t] = k.split('|'); if (f <= from && t >= to && now - S.cache[k].t < 60000) return S.cache[k].rows.filter((r) => r.tanggal >= from && r.tanggal <= to); }
-    const r = await api('list', { from, to });
-    S.cache[key] = { rows: r.rows, t: now }; S.master.saldo = r.saldo;
-    return r.rows;
+  /* v3.6: data transaksi
+     - masih segar (< 5 menit) -> langsung dari memori
+     - ada data lama (memori / tersimpan di HP) dan view memberi opt.onFresh -> tampilkan yang lama dulu,
+       ambil yang baru di belakang, lalu opt.onFresh() dipanggil bila ada perubahan
+     - opt.persist -> hasil disimpan di HP agar pembukaan berikutnya langsung tampil */
+  const FRESH_MS = 5 * 60000, pendingRows = {};
+  const inRange = (rows, from, to) => rows.filter((r) => r.tanggal >= from && r.tanggal <= to);
+  function findCached(from, to, freshOnly) {
+    const now = Date.now(); let best = null;
+    for (const k in S.cache) {
+      const [f, t] = k.split('|'), c = S.cache[k];
+      if (f <= from && t >= to && (!freshOnly || now - c.t < FRESH_MS) && (!best || c.t > best.t)) best = { rows: k === from + '|' + to ? c.rows : inRange(c.rows, from, to), t: c.t };
+    }
+    return best;
   }
+  function fetchRows(from, to, persist) {
+    const key = from + '|' + to;
+    if (pendingRows[key]) return pendingRows[key];
+    return (pendingRows[key] = api('list', { from, to }).then((r) => {
+      S.cache[key] = { rows: r.rows, t: Date.now() }; if (S.master) { S.master.saldo = r.saldo; LS.set('master', S.master); }
+      if (persist) { try { LS.set('snap', { from, to, rows: r.rows, saldo: r.saldo, t: Date.now() }); } catch (e) { LS.del('snap'); } }
+      return r.rows;
+    }).finally(() => { delete pendingRows[key]; }));
+  }
+  function refreshing(on) {
+    let el = $('#refreshing');
+    if (!on) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'refreshing'; el.innerHTML = '<span class="spin-dot"></span>Memperbarui…'; document.body.appendChild(el); }
+  }
+  const rowsSig = (rows) => rows.length + ':' + rows.reduce((a, r) => a + r.masuk * 3 + r.keluar + r.id.length, 0) + ':' + rows.map((r) => r.id).join(',').length;
+  async function getRows(from, to, opt) {
+    opt = opt || {};
+    const fresh = findCached(from, to, true);
+    if (fresh) return fresh.rows;
+    let stale = findCached(from, to, false);
+    if (!stale) { const sn = LS.get('snap', null); if (sn && sn.from <= from && sn.to >= to) { stale = { rows: inRange(sn.rows, from, to) }; if (sn.saldo && S.master) S.master.saldo = sn.saldo; } }
+    if (stale && opt.onFresh) {
+      const before = rowsSig(stale.rows), saldoBefore = JSON.stringify(S.master.saldo || null);
+      refreshing(true);
+      fetchRows(from, to, opt.persist).then((rows) => {
+        refreshing(false);
+        if (rowsSig(inRange(rows, from, to)) !== before || JSON.stringify(S.master.saldo || null) !== saldoBefore) opt.onFresh();
+      }).catch((e) => { refreshing(false); if (!e.auth && Date.now() - (getRows.warned || 0) > 20000 && !(e.network && $('#toasts') && /offline/i.test($('#toasts').textContent))) { getRows.warned = Date.now(); toast(e.network ? 'Offline — menampilkan data tersimpan' : 'Gagal memperbarui: ' + e.message, 'warn'); } });
+      return stale.rows;
+    }
+    return inRange(await fetchRows(from, to, opt.persist), from, to);
+  }
+  // muat ulang view yang sedang dibuka tanpa melompat ke atas
+  const rerender = (tab, fn) => () => { if (S.tab !== tab || $('.sheet')) return; const y = window.scrollY; Promise.resolve(fn()).then(() => window.scrollTo(0, y)); };
   const isFlow = (r) => r.jenis !== 'Mutasi' && !['Modal', 'Setoran Owner', 'Take Profit'].includes(r.cc);
   function summarize(rows, from, to) {
     const s = { in: 0, out: 0, omset: 0, hpp: 0, inBy: { Cash: 0, QRIS: 0, Transfer: 0 }, byCC: {}, menuQty: {}, menuRp: {}, byDay: {} };
@@ -999,7 +1051,7 @@
     $('#view').innerHTML = '<div class="screen">' + periodChips(viewHome) + '<div id="homeBody" style="margin-top:10px">' + skeleton(4) + '</div></div>';
     const r = periodRange(), cmp = compareRange(r);
     let rows;
-    try { rows = await getRows(cmp.prev.from < r.from ? cmp.prev.from : r.from, r.to); } catch (e) { if ($('#homeBody')) $('#homeBody').innerHTML = errBox(e, viewHome); return; }
+    try { rows = await getRows(cmp.prev.from < r.from ? cmp.prev.from : r.from, r.to, { persist: true, onFresh: rerender('home', viewHome) }); } catch (e) { if ($('#homeBody')) $('#homeBody').innerHTML = errBox(e, viewHome); return; }
     if (S.tab !== 'home' || !$('#homeBody')) return;
     const cur = summarize(rows, r.from, r.to), curE = summarize(rows, cmp.cur.from, cmp.cur.to), prev = summarize(rows, cmp.prev.from, cmp.prev.to);
     const sal = S.master.saldo || { akun: {}, laci: 0, nonTunai: 0 };
@@ -1063,7 +1115,7 @@
       const q = h.q.toLowerCase();
       const list = rows.filter((r) => (!h.cc || r.cc === h.cc) && (!h.jenis || r.jenis === h.jenis) && (!h.kasir || kasirOf(r) === h.kasir) && exMatch(h.ex, r) && (!q || (r.nama + ' ' + r.ket + ' ' + r.invoice + ' ' + r.oleh).toLowerCase().includes(q))).sort(sortTx);
       const host = $('#hList'); if (!host) return;
-      if (!list.length) { host.innerHTML = '<div class="empty"><div class="e">🔍</div>Tidak ada transaksi yang cocok</div>'; return; }
+      if (!list.length) { host.innerHTML = '<div class="empty"><div class="e">🔍</div>Tidak ada transaksi yang cocok</div>' + (h.from ? '<button class="btn btn-ghost" id="prevM" style="margin-top:6px">‹ Muat juga bulan sebelumnya</button>' : ''); const pm = $('#prevM'); if (pm) pm.onclick = () => { const f = parseYmd(h.from); h.from = ymd(new Date(f.getFullYear(), f.getMonth() - (f.getDate() === 1 ? 1 : 0), 1)); $('#hFrom').value = h.from; load(); }; return; }
       const sIn = list.reduce((s, r) => s + r.masuk, 0), sOut = list.reduce((s, r) => s + r.keluar, 0), dayTot = {};
       list.forEach((r) => { dayTot[r.tanggal] = (dayTot[r.tanggal] || 0) + (isFlow(r) ? r.masuk - r.keluar : 0); });
       let html = '<div class="card" style="display:flex;justify-content:space-between;margin:8px 0 4px;padding:12px 16px;font-size:13px"><span>' + list.length + ' transaksi</span><span class="num"><span class="up">+' + rpShort(sIn) + '</span> · <span class="down">−' + rpShort(sOut) + '</span></span></div>';
@@ -1071,11 +1123,13 @@
       list.slice(0, h.limit).forEach((r) => { if (!byDay[r.tanggal]) { byDay[r.tanggal] = []; days.push(r.tanggal); } byDay[r.tanggal].push(r); });
       days.forEach((day) => { html += '<div class="day-head"><span>' + esc(dayLabel(day)) + '</span><span class="num">' + rp(dayTot[day]) + '</span></div><div class="card" style="padding:2px 12px">' + txList(byDay[day]) + '</div>'; });
       if (list.length > h.limit) html += '<button class="btn btn-ghost" id="more" style="margin-top:14px">Tampilkan lebih banyak (' + (list.length - h.limit) + ')</button>';
+      else if (h.from) html += '<button class="btn btn-ghost" id="prevM" style="margin-top:14px">‹ Muat juga bulan sebelumnya</button>';
       host.innerHTML = html;
       const m = $('#more'); if (m) m.onclick = () => { h.limit += 150; draw(); };
+      const pm = $('#prevM'); if (pm) pm.onclick = () => { const f = parseYmd(h.from); h.from = ymd(new Date(f.getFullYear(), f.getMonth() - (f.getDate() === 1 ? 1 : 0), 1)); $('#hFrom').value = h.from; load(); };
     };
     const fillK = () => { const names = [...new Set(rows.map(kasirOf).filter((x) => x && x !== '-'))].sort(); if (h.kasir && !names.includes(h.kasir)) names.unshift(h.kasir); $('#hK').innerHTML = '<option value="">Semua kasir & owner</option>' + names.map((n) => '<option' + (n === h.kasir ? ' selected' : '') + '>' + esc(n) + '</option>').join(''); };
-    const load = async () => { $('#hList').innerHTML = skeleton(3); try { rows = await getRows(h.from || '0000-00-00', h.to || '9999-12-31'); fillK(); draw(); } catch (e) { $('#hList').innerHTML = errBox(e, load); } };
+    const load = async (quiet) => { if (!quiet) $('#hList').innerHTML = skeleton(3); try { rows = await getRows(h.from || '0000-00-00', h.to || '9999-12-31', { onFresh: () => { if (S.tab === 'history' && $('#hList')) load(true); } }); fillK(); draw(); } catch (e) { $('#hList').innerHTML = errBox(e, load); } };
     $('#hK').onchange = (e) => { h.kasir = e.target.value; draw(); };
     const hx = $('#hEx'); if (hx) hx.onclick = () => { h.ex = null; hx.remove(); draw(); };
     let t;
@@ -1105,7 +1159,7 @@
     $('#dDel', m.el).onclick = async (e) => {
       if (!await confirmBox('Hapus transaksi?', r.nama + ' akan dipindah ke sheet Arsip Hapus.', 'Hapus', true)) return;
       busy(e.target, true);
-      try { await api('delete', { id: r.id }); toast('Transaksi dihapus (tersimpan di Arsip Hapus)', 'ok'); m.close(); invalidate(); await reloadMaster(); refreshView(); }
+      try { await api('delete', { id: r.id }); toast('Transaksi dihapus (tersimpan di Arsip Hapus)', 'ok'); m.close(); const pair = r.jenis === 'Mutasi' ? r.id.replace(/-[AB]$/, '') : null; dropCached((x) => x.id === r.id || (pair && x.jenis === 'Mutasi' && x.id.replace(/-[AB]$/, '') === pair)); invalidate(); reloadMaster(); refreshView(); }
       catch (ex) { busy(e.target, false); toast(ex.message, 'err', 4000); }
     };
   }
@@ -1357,8 +1411,7 @@
     const load = async () => {
       try {
         const from = ymd(addDays(new Date(), -30));
-        const [rows] = await Promise.all([getRows(from, todayStr())]);
-        await reloadMaster();
+        const [rows] = await Promise.all([getRows(from, todayStr()), reloadMaster()]);
         const saldo = (S.master.saldo && S.master.saldo.akun['Kas Kecil']) || 0, kurang = set.saldoKasKecil - saldo;
         const list = rows.filter((r) => r.akun === 'Kas Kecil').sort(sortTx);
         $('#kkBody', m.el).innerHTML = '<div class="card hero" style="padding:18px"><div class="label">Saldo dompet</div><div class="big num">' + rp(saldo) + '</div><div class="label">Batas maksimal ' + rp(set.saldoKasKecil) + '</div></div>' +
@@ -1413,6 +1466,14 @@
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '3.6', tgl: 'Desember 2026', judul: 'Posisi uang lengkap per bulan & aplikasi lebih cepat', isi: [
+      'Rincian Laci, QRIS/bank, Kas kecil & Brankas kini menampilkan SEMUA transaksi, dipilih per bulan (‹ ›)',
+      'Ringkasan bulan: saldo awal + masuk − keluar = saldo akhir; per tanggal tampil saldo akhir hari',
+      'Penjualan per hari digabung per metode (ketuk untuk rinciannya); filter Semua / Masuk / Keluar',
+      'Perbaikan: jumlah transaksi QRIS sebelumnya ikut menghitung transaksi cash',
+      'Beranda & Riwayat langsung tampil dari data tersimpan di HP, lalu diperbarui di belakang (tanda "Memperbarui…")',
+      'Data pembuka & data beranda diambil bersamaan; data dianggap segar 5 menit (sebelumnya 1 menit)',
+      'Riwayat: tombol "Muat juga bulan sebelumnya"; hapus transaksi tidak lagi menunggu muat ulang data master'] },
     { v: '3.5.2', tgl: 'Desember 2026', judul: 'Pesan jelas saat printer gagal disambungkan', isi: [
       'Tombol Sambungkan printer tidak lagi diam tanpa kabar: penyebab & solusinya ditampilkan (browser tidak mendukung, Bluetooth/Lokasi mati, izin ditolak, printer tersambung ke HP lain)',
       'Batas waktu 20 detik saat menyambung ke printer'] },
@@ -1648,21 +1709,68 @@
   }
 
   /* ---------- Rincian saldo akun ---------- */
-  async function openAkun(k) {
-    const laci = k === 'laci';
-    const m = openSheet('<h3>' + (laci ? 'Laci belum disetor' : k === 'Kedai' ? 'QRIS / bank' : esc(k)) + '</h3><div id="akBody">' + skeleton(3) + '</div>');
-    try {
-      const r = laci ? await api('akunDetail', { laci: true }) : await api('akunDetail', { akun: k });
-      let rows = r.rows; if (k === 'Kedai') rows = rows.filter((x) => x.metode !== 'Cash');
-      const ket = laci ? 'Penjualan cash yang belum disetor ke owner, dikurangi pengeluaran yang dibayar dari laci, ± selisih shift. Modal ' + rp(S.master.settings.modalLaci) + ' tidak dihitung.'
-        : k === 'Kas Kecil' ? 'Isi ulang dikurangi belanja kas kecil. Seharusnya sama dengan uang di dompet kas kecil.'
-        : k === 'Brankas Owner' ? 'Setoran yang sudah diterima + modal, dikurangi isi ulang kas kecil & pengeluaran owner dari brankas.' : 'Penjualan QRIS & transfer.';
-      $('#akBody', m.el).innerHTML = '<div class="card hero" style="padding:16px"><div class="label">Saldo</div><div class="big num">' + rp(k === 'Kedai' ? S.master.saldo.nonTunai : r.saldo) + '</div></div>' +
-        '<p class="faint" style="font-size:12.5px;margin:10px 2px">' + ket + '</p>' +
-        (k === 'Kedai' ? '' : '<div class="section-title"><h2>Asal saldo</h2></div><div class="card" style="padding:6px 14px">' + r.ringkas.map((c) => '<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed var(--line);font-size:13.5px"><span>' + esc(c.nama) + ' <span class="faint">×' + c.n + '</span></span><b class="num ' + (c.masuk - c.keluar < 0 ? 'down' : 'up') + '">' + (c.masuk - c.keluar > 0 ? '+' : '') + rp(c.masuk - c.keluar) + '</b></div>').join('') + '</div>') +
-        '<div class="section-title"><h2>Transaksi terakhir</h2><span class="faint" style="font-size:12px">' + Math.min(rows.length, 80) + ' dari ' + r.total + '</span></div><div class="card" style="padding:2px 12px" id="akList">' + (rows.length ? rows.map(txRow).join('') : '<div class="empty">Belum ada</div>') + '</div>';
-      $('#akList', m.el).onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(rows.find((x) => x.id === b.dataset.id), rows); };
-    } catch (e) { $('#akBody', m.el).innerHTML = errBox(e, () => { m.close(); openAkun(k); }); }
+  /* v3.6: rincian akun per bulan, dikelompokkan per tanggal; penjualan harian digabung jadi satu baris */
+  const AKUN_KET = {
+    laci: 'Penjualan cash yang belum disetor ke owner, dikurangi pengeluaran yang dibayar dari laci, ± selisih shift. Modal laci tidak dihitung.',
+    'Kas Kecil': 'Isi ulang dikurangi belanja kas kecil. Seharusnya sama dengan uang di dompet kas kecil.',
+    'Brankas Owner': 'Setoran yang sudah diterima + modal, dikurangi isi ulang kas kecil & pengeluaran owner dari brankas.',
+    Kedai: 'Penjualan QRIS & transfer.'
+  };
+  function openAkun(k) {
+    const laci = k === 'laci', title = laci ? 'Laci belum disetor' : k === 'Kedai' ? 'QRIS / bank' : esc(k);
+    const milik = laci ? (x) => x.akun === 'Kedai' && x.metode === 'Cash' : k === 'Kedai' ? (x) => x.akun === 'Kedai' && x.metode !== 'Cash' : (x) => x.akun === k;
+    const saldoNow = () => { const sl = S.master.saldo || { akun: {} }; return laci ? sl.laci : k === 'Kedai' ? sl.nonTunai : (sl.akun[k] || 0); };
+    const thisMonth = bizToday().slice(0, 7);
+    let month = thisMonth, filt = 'all', rows = [];
+    const m = openSheet('<h3>' + title + '</h3><div class="ak-nav"><button class="icon-btn" id="akPrev" aria-label="Bulan sebelumnya">‹</button><b id="akMonth"></b><button class="icon-btn" id="akNext" aria-label="Bulan berikutnya">›</button></div><div id="akBody">' + skeleton(3) + '</div>');
+    const body = () => $('#akBody', m.el);
+    const draw = () => {
+      const from = month + '-01', to = ymd(new Date(+month.slice(0, 4), +month.slice(5, 7), 0));
+      const mine = rows.filter((x) => milik(x) && (x.masuk || x.keluar));
+      const after = mine.filter((x) => x.tanggal >= from), inM = after.filter((x) => x.tanggal <= to);
+      const awal = saldoNow() - after.reduce((a, x) => a + x.masuk - x.keluar, 0);
+      const sIn = inM.reduce((a, x) => a + x.masuk, 0), sOut = inM.reduce((a, x) => a + x.keluar, 0), akhir = awal + sIn - sOut;
+      // asal saldo bulan ini
+      const byCat = {};
+      inM.forEach((x) => { const c = x.jenis === 'Penjualan' ? 'Penjualan' : x.jenis === 'Mutasi' ? x.nama.replace(/\s*\d{4}-\d{2}-\d{2}$/, '') : x.cc || x.jenis; const g = byCat[c] || (byCat[c] = { n: 0, v: 0 }); g.n++; g.v += x.masuk - x.keluar; });
+      const cats = Object.keys(byCat).sort((a, b) => Math.abs(byCat[b].v) - Math.abs(byCat[a].v));
+      // per tanggal (lama -> baru untuk saldo berjalan, ditampilkan baru -> lama)
+      const days = {}; inM.forEach((x) => (days[x.tanggal] = days[x.tanggal] || []).push(x));
+      const keys = Object.keys(days).sort(); let run = awal; const endOf = {};
+      keys.forEach((d) => { run += days[d].reduce((a, x) => a + x.masuk - x.keluar, 0); endOf[d] = run; });
+      const ok = (x) => filt === 'all' || (filt === 'in' ? x.masuk > 0 : x.keluar > 0);
+      let list = '';
+      keys.slice().reverse().forEach((d) => {
+        const all = days[d], vis = all.filter(ok); if (!vis.length) return;
+        const dIn = all.reduce((a, x) => a + x.masuk, 0), dOut = all.reduce((a, x) => a + x.keluar, 0);
+        const jual = {}, lain = [];
+        vis.sort(sortTx).forEach((x) => { if (x.jenis === 'Penjualan') (jual[x.metode] = jual[x.metode] || []).push(x); else lain.push(x); });
+        list += '<div class="ak-day"><div class="ak-dh"><div><b>' + esc(dayLabel(d)) + '</b><span class="num"><span class="up">+' + rpShort(dIn) + '</span> · <span class="down">−' + rpShort(dOut) + '</span></span></div><div class="ak-sal"><small>saldo akhir</small><b class="num' + (endOf[d] < 0 ? ' down' : '') + '">' + rp(endOf[d]) + '</b></div></div><div class="card" style="padding:2px 12px">' +
+          Object.keys(jual).map((mt) => { const g = jual[mt], tot = g.reduce((a, x) => a + x.masuk - x.keluar, 0), nota = new Set(g.map((x) => baseId(x.id))).size;
+            return '<details class="ak-sales"><summary class="tx"><span class="ic in">🧾</span><span class="mid"><span class="t">Penjualan ' + esc(mt) + '</span><span class="s">' + nota + ' nota · ' + g.length + ' item · ketuk untuk rincian</span></span><span class="amt num up">+' + rp(tot).replace('Rp ', 'Rp') + '</span></summary><div class="ak-sub">' + txList(g) + '</div></details>'; }).join('') +
+          lain.map((x) => txRow(x, true)).join('') + '</div></div>';
+      });
+      $('#akMonth', m.el).textContent = monthLabel(month);
+      $('#akNext', m.el).disabled = month >= thisMonth;
+      body().innerHTML = '<div class="card" style="padding:6px 16px">' + line('Saldo awal ' + shortDate(from), rp(awal)) + line('⬆ Masuk', '+' + rp(sIn), 'up') + line('⬇ Keluar', '−' + rp(sOut), 'down') + line('<b>Saldo akhir ' + (month === thisMonth ? '(sekarang)' : shortDate(to)) + '</b>', rp(akhir), akhir < 0 ? 'down' : '') + '</div>' +
+        '<p class="faint" style="font-size:12.5px;margin:10px 2px">' + AKUN_KET[k] + (laci ? ' Modal ' + rp(S.master.settings.modalLaci) + ' tidak termasuk.' : '') + '</p>' +
+        (cats.length ? '<details class="more"><summary>Asal saldo bulan ini (' + cats.length + ' kelompok) ›</summary><div class="card" style="padding:6px 14px;margin-bottom:10px">' + cats.map((c) => '<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed var(--line);font-size:13.5px"><span>' + esc(c) + ' <span class="faint">×' + byCat[c].n + '</span></span><b class="num ' + (byCat[c].v < 0 ? 'down' : 'up') + '">' + (byCat[c].v > 0 ? '+' : '') + rp(byCat[c].v) + '</b></div>').join('') + '</div></details>' : '') +
+        '<div class="chips" id="akF" style="margin:4px 0 8px">' + [['all', 'Semua'], ['in', 'Masuk'], ['out', 'Keluar']].map(([v, l]) => '<button class="chip' + (filt === v ? ' on' : '') + '" data-f="' + v + '">' + l + '</button>').join('') + '<span class="faint" style="font-size:12px;align-self:center;margin-left:auto">' + inM.length + ' transaksi</span></div>' +
+        (list || '<div class="empty">Tidak ada transaksi ' + (filt === 'all' ? '' : filt === 'in' ? 'masuk ' : 'keluar ') + 'di bulan ini</div>');
+    };
+    const load = async () => {
+      body().innerHTML = skeleton(3); $('#akMonth', m.el).textContent = monthLabel(month); $('#akNext', m.el).disabled = month >= thisMonth;
+      try { rows = await getRows(month + '-01', '9999-12-31', { onFresh: async () => { if (!document.body.contains(m.el)) return; rows = await getRows(month + '-01', '9999-12-31'); draw(); } }); draw(); }
+      catch (e) { body().innerHTML = errBox(e, load); }
+    };
+    const shift = (n) => { const d = new Date(+month.slice(0, 4), +month.slice(5, 7) - 1 + n, 1); month = ymd(d).slice(0, 7); load(); };
+    $('#akPrev', m.el).onclick = () => shift(-1);
+    $('#akNext', m.el).onclick = () => { if (month < thisMonth) shift(1); };
+    m.el.addEventListener('click', (e) => {
+      const f = e.target.closest('[data-f]'); if (f) { filt = f.dataset.f; return draw(); }
+      const b = e.target.closest('[data-id]'); if (b) openDetail(rows.find((x) => x.id === b.dataset.id), rows);
+    });
+    load();
   }
 
   /* ---------- Daftar item belanja (Master Item) ---------- */
