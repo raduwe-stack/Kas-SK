@@ -1458,6 +1458,7 @@
       '<div class="field"><label>Kategori (cost center)</label><select class="input" id="fCC"><option value="">— pilih —</option>' + ccs.map((c) => '<option' + (edit && edit.cc === c.nama ? ' selected' : '') + '>' + esc(c.nama) + '</option>').join('') + (edit && edit.cc && !ccs.some((c) => c.nama === edit.cc) ? '<option selected>' + esc(edit.cc) + '</option>' : '') + '</select><div class="err-msg hidden" id="eCC"></div></div>' +
       '<div class="row2"><div class="field"><label>Jumlah</label><input class="input" id="fJml" inputmode="decimal" value="' + esc(edit ? edit.jumlah || 1 : 1) + '"></div><div class="field"><label>Satuan</label><input class="input" id="fSat" value="' + esc(edit ? edit.satuan : '') + '" placeholder="Pcs, Gram, Lot"></div></div>' +
       '<div class="faint hidden" id="fHint" style="font-size:12.5px;margin:-6px 2px 12px"></div><div class="err-msg hidden" id="eJml" style="margin:-8px 2px 10px"></div>' +
+      (isOut && !edit ? '<label class="resep-chk hidden" id="fResepBox"><input type="checkbox" id="fResep"><span><b>Jadikan bahan resep</b><br><span class="faint">Masuk stok bahan baku & bisa dipilih di resep. Isi jumlah dalam satuan resep (gram / ml / pcs). Biarkan kosong untuk bahan pendukung seperti es batu atau galon.</span></span></label>' : '') +
       '<div class="field"><label>Metode</label><div class="pay" id="fMet" style="grid-template-columns:repeat(3,1fr)">' + ['Cash', 'QRIS', 'Transfer'].map((x) => '<button data-m="' + x + '" class="' + (x === met ? 'on' : '') + '">' + x + '</button>').join('') + '</div></div>' +
       '<div class="row2"><div class="field"><label>Tanggal</label><input type="date" class="input" id="fTgl" value="' + esc(edit ? edit.tanggal : bizToday()) + '"></div><div class="field"><label>' + (isOut ? 'Dibayar dari akun' : 'Masuk ke akun') + '</label><select class="input" id="fAkun">' + akun.map((a) => '<option' + (defAkun === a ? ' selected' : '') + '>' + esc(a) + '</option>').join('') + '</select></div></div>' +
       '<details class="more"' + (edit && (edit.ket || edit.invoice) ? ' open' : '') + '><summary>+ Invoice, catatan, foto nota</summary><div class="field"><label>Kode invoice</label><input class="input" id="fInv" value="' + esc(edit ? edit.invoice : '') + '"></div>' +
@@ -1489,7 +1490,14 @@
     $('#fCC', el).insertAdjacentHTML('afterend', '<div class="faint hidden" id="fItemHint" style="font-size:12px;margin-top:4px">Kategori & satuan mengikuti daftar item. Ubah lewat Lainnya → Daftar item belanja.</div>');
     // muat ulang daftar item terbaru (mis. baru ditambah di sheet)
     if (isOut && !edit) reloadMaster().then(() => { if (!document.body.contains(el)) return; sugg = S.master.items || []; const dl = $('#fSugg', el); if (dl) dl.innerHTML = sugg.map((x) => '<option value="' + esc(x.nama) + '">').join(''); lockItem(); });
+    const resepBox = () => {
+      const bx = $('#fResepBox', el); if (!bx) return;
+      const nm = $('#fNama', el).value.trim(), show = !!nm && !bahanBy[nm.toLowerCase()] && norm($('#fCC', el).value) === 'bahan baku';
+      bx.classList.toggle('hidden', !show); if (!show) $('#fResep', el).checked = false;
+    };
+    $('#fCC', el).addEventListener('change', resepBox);
     const applyBahan = () => {
+      setTimeout(resepBox, 0);
       const b = isOut ? bahanBy[$('#fNama', el).value.trim().toLowerCase()] : null, sat = $('#fSat', el), hint = $('#fHint', el);
       if (b) { sat.value = b.satuan; sat.readOnly = true; hint.textContent = 'Bahan baku stok: isi jumlah dalam ' + b.satuan + '. Harga per ' + b.satuan + ' akan diperbarui otomatis (sekarang ' + rp(b.harga) + ').'; hint.classList.remove('hidden'); }
       else { sat.readOnly = false; hint.classList.add('hidden'); }
@@ -1510,17 +1518,20 @@
       const data = { jenis, nominal: n, nama: $('#fNama', el).value.trim(), costCenter: $('#fCC', el).value, metode: met, tanggal: $('#fTgl', el).value || bizToday(),
         akun: $('#fAkun', el).value, jumlah: Number(String($('#fJml', el).value).replace(',', '.')) || (b ? 0 : 1), satuan: $('#fSat', el).value.trim(),
         invoice: ($('#fInv', el) || {}).value || '', keterangan: ($('#fKet', el) || {}).value || '' };
+      const resep = !!($('#fResep', el) && $('#fResep', el).checked && !$('#fResepBox', el).classList.contains('hidden'));
+      if (resep) data.bahanResep = true;
       let bad = false;
       if (!n) { errOn('Nom', 'Nominal wajib diisi dan lebih dari 0'); bad = true; }
       if (!data.nama) { errOn('Nama', 'Wajib diisi'); bad = true; }
       if (!data.costCenter) { errOn('CC', 'Pilih kategori'); bad = true; }
       if (b && !(data.jumlah > 0)) { errOn('Jml', 'Jumlah wajib diisi (dalam ' + b.satuan + ')'); bad = true; }
+      if (resep && (!(Number(String($('#fJml', el).value).replace(',', '.')) > 0) || !data.satuan)) { errOn('Jml', 'Bahan resep: isi jumlah & satuan resep (mis. 750 ml)'); bad = true; }
       if (bad) return toast('Lengkapi data yang ditandai merah', 'err');
       busy(e.currentTarget, true, 'Menyimpan…');
       try {
         if (edit) { data.id = edit.id; await api('update', data); toast('Perubahan tersimpan', 'ok'); }
         else { data.id = newId(); if (foto) data.foto = foto; const r = await submit('addTransaction', data); toast(r.queued ? 'Disimpan di HP, dikirim otomatis nanti.' : (isOut ? 'Pengeluaran ' : 'Pemasukan ') + rp(n) + ' tersimpan', r.queued ? 'warn' : 'ok'); }
-        m.close(); invalidate(); if (b) reloadMaster(); refreshView();
+        m.close(); invalidate(); if (b || resep) reloadMaster(); if (resep) toast(data.nama + ' sekarang bahan resep — bisa dipilih di resep', 'ok', 4000); refreshView();
       } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
     };
     if (!edit) setTimeout(() => nom.focus(), 320);
@@ -1720,7 +1731,7 @@
         (kosong.length ? '<div class="alert" style="margin-bottom:12px">📭 Habis: ' + kosong.map((b) => esc(b.bahan)).join(', ') + '</div>' : '') +
         (r.items.length ? '<input class="input" id="sbQ" placeholder="Cari bahan…" style="margin-bottom:10px">' +
         '<div class="scroll-x"><table class="tbl" style="min-width:480px"><thead><tr><th>Bahan</th><th class="r">Awal</th><th class="r">Masuk</th><th class="r">Terpakai</th><th class="r">Stok</th></tr></thead><tbody>' +
-        r.items.map((b) => '<tr data-n="' + esc(b.bahan.toLowerCase()) + '"><td><b>' + esc(b.bahan) + '</b><br><span class="faint" style="font-size:11px">' + esc(b.satuan) + (b.sejak ? ' · opname ' + esc(b.sejak) : '') + '</span></td>' +
+        r.items.map((b) => '<tr data-n="' + esc(b.bahan.toLowerCase()) + '"><td><b>' + esc(b.bahan) + '</b><br><span class="faint" style="font-size:11px">' + esc(b.satuan) + (b.sejak ? (b.sejak.indexOf('awal ') === 0 ? ' · stok awal ' + esc(b.sejak.slice(5)) : ' · opname ' + esc(b.sejak)) : '') + '</span></td>' +
           '<td class="r num">' + num(b.awal) + '</td><td class="r num">' + num(b.masuk) + '</td><td class="r num">' + num(b.jual + b.jatah) + (b.jatah ? '<br><span class="faint" style="font-size:11px">jatah ' + num(b.jatah) + '</span>' : '') + '</td>' +
           '<td class="r num"><b class="' + (b.stok < 0 ? 'down' : '') + '">' + num(b.stok) + '</b><br><span class="faint" style="font-size:11px">' + rp(Math.max(b.stok, 0) * b.harga) + '</span></td></tr>').join('') +
         '</tbody></table></div>' : '<p class="faint">Belum ada bahan di sheet Master Bahan.</p>');
@@ -1730,6 +1741,12 @@
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '4.0.1', tgl: 'Desember 2026', judul: 'Perbaikan stok opname & bahan baku baru', isi: [
+      'Stok opname yang diketik langsung di spreadsheet terbaca, walau kolom Periode berubah jadi tanggal',
+      'Stok Awal yang diisi manual di sheet ikut dipakai',
+      'Bahan yang hasil opnamenya dikosongkan tidak lagi dianggap stok 0 bulan berikutnya',
+      'Bulan tanpa opname: stok awal otomatis dari opname terakhir + transaksi sesudahnya',
+      'Belanja Bahan Baku baru bisa dijadikan bahan resep (masuk stok & pilihan resep), juga dari Daftar item belanja'] },
     { v: '4.0', tgl: 'Desember 2026', judul: 'Presensi karyawan dengan foto selfie', isi: [
       'Karyawan wajib foto selfie saat masuk pertama setiap hari kerja; foto diberi watermark nama, tanggal & jam',
       'Jam di foto memakai jam server (bukan jam HP) dan dicatat saat foto diambil',
@@ -2059,7 +2076,7 @@
     const el = m.el;
     const draw = () => {
       const f = list.map((x, i) => [x, i]).filter(([x]) => !q || (x.nama + ' ' + x.cc).toLowerCase().includes(q));
-      $('#iList', el).innerHTML = '<div class="card" style="padding:4px 12px">' + (f.length ? f.map(([x, i]) => '<div class="item-row"><div style="flex:1;min-width:0"><input class="input sm" data-i="' + i + '" data-f="nama" value="' + esc(x.nama) + '"><div class="row2" style="margin-top:6px"><select class="input sm" data-i="' + i + '" data-f="cc">' + (ccs.includes(x.cc) ? '' : '<option selected>' + esc(x.cc) + '</option>') + ccs.map((c) => '<option' + (c === x.cc ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select><input class="input sm" data-i="' + i + '" data-f="satuan" value="' + esc(x.satuan) + '" placeholder="Satuan"></div></div><button class="qbtn" data-del="' + i + '" aria-label="Hapus">✕</button></div>').join('') : '<div class="empty">Tidak ada item</div>') + '</div>';
+      $('#iList', el).innerHTML = '<div class="card" style="padding:4px 12px">' + (f.length ? f.map(([x, i]) => '<div class="item-row"><div style="flex:1;min-width:0"><input class="input sm" data-i="' + i + '" data-f="nama" value="' + esc(x.nama) + '"><div class="row2" style="margin-top:6px"><select class="input sm" data-i="' + i + '" data-f="cc">' + (ccs.includes(x.cc) ? '' : '<option selected>' + esc(x.cc) + '</option>') + ccs.map((c) => '<option' + (c === x.cc ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select><input class="input sm" data-i="' + i + '" data-f="satuan" value="' + esc(x.satuan) + '" placeholder="Satuan"></div>' + (nz(x.cc) === 'bahan baku' ? '<button class="link resep-link" data-res="' + i + '">→ Jadikan bahan resep</button>' : '') + '</div><button class="qbtn" data-del="' + i + '" aria-label="Hapus">✕</button></div>').join('') : '<div class="empty">Tidak ada item</div>') + '</div>';
     };
     draw();
     $('#iQ', el).oninput = (e) => { q = e.target.value.trim().toLowerCase(); draw(); };
@@ -2067,6 +2084,17 @@
     el.addEventListener('change', (e) => { const t = e.target; if (t.dataset.i == null) return; list[+t.dataset.i][t.dataset.f] = t.value; dirty = true; });
     el.addEventListener('click', async (e) => {
       const d = e.target.closest('[data-del]'); if (d) { list.splice(+d.dataset.del, 1); dirty = true; return draw(); }
+      const rs = e.target.closest('[data-res]');
+      if (rs) {
+        const it = list[+rs.dataset.res];
+        if (dirty) return toast('Simpan daftar item dulu', 'warn');
+        if (!it.satuan) return toast('Isi satuan resep dulu (mis. ml / gram), lalu simpan daftar', 'err', 4000);
+        if (!await confirmBox('Jadikan bahan resep?', it.nama + ' akan masuk stok bahan baku (satuan ' + it.satuan + ') dan bisa dipilih di resep. Pembelian sebelumnya ikut dihitung sebagai stok masuk, harga awal dari pembelian terakhir. Pastikan satuannya sama dengan satuan di resep.', 'Jadikan bahan resep')) return;
+        busy(rs, true);
+        try { const r = await api('jadikanBahan', { nama: it.nama, satuan: it.satuan }); S.master.bahan = r.bahan; S.master.items = r.items; LS.set('master', S.master); list = r.items.slice(); draw(); toast(it.nama + ' sekarang bahan resep', 'ok'); }
+        catch (ex) { busy(rs, false); toast(ex.message, 'err', 4500); }
+        return;
+      }
       if (e.target.closest('#iAdd')) {
         const nama = $('#iNama', el).value.trim(); if (!nama) return toast('Isi nama item', 'err');
         if (list.some((x) => x.nama.toLowerCase() === nama.toLowerCase())) return toast('Item sudah ada', 'err');

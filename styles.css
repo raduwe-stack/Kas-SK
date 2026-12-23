@@ -667,3 +667,8 @@ details.ak-sales > summary .t { font-weight: 700; }
 .prs-tbl th, .prs-tbl td { border: 1px solid #d6d3c4; padding: 3.2px 8px; text-align: left; }
 .prs-tbl th { background: #06413D; color: #FEFEE2; font-size: 9pt; }
 .prs-tbl tbody tr:nth-child(even) { background: #f7f6ee; }
+/* v4.0.1 */
+.resep-chk { display: flex; gap: 10px; align-items: flex-start; background: var(--card-2, #f3f6ee); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: -4px 0 14px; font-size: 13.5px; cursor: pointer; }
+.resep-chk input { width: 20px; height: 20px; margin-top: 2px; flex: none; }
+.resep-chk .faint { font-size: 12px; }
+.resep-link { margin-top: 6px; font-size: 12.5px; font-weight: 700; padding: 0; background: none; border: 0; color: var(--brand, #06413D); }
