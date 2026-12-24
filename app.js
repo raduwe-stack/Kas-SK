@@ -1677,7 +1677,14 @@
       const data = { jenis, nominal: n, nama: $('#fNama', el).value.trim(), costCenter: $('#fCC', el).value, metode: met, tanggal: $('#fTgl', el).value || bizToday(),
         akun: $('#fAkun', el).value, jumlah: Number(String($('#fJml', el).value).replace(',', '.')) || (b ? 0 : 1), satuan: $('#fSat', el).value.trim(),
         invoice: ($('#fInv', el) || {}).value || '', keterangan: ($('#fKet', el) || {}).value || '' };
-      const resep = !!($('#fResep', el) && $('#fResep', el).checked && !$('#fResepBox', el).classList.contains('hidden'));
+      let resep = !!($('#fResep', el) && $('#fResep', el).checked && !$('#fResepBox', el).classList.contains('hidden'));
+      if (resep) {
+        const mp = bahanMirip(data.nama)[0];
+        if (mp && await confirmBox('Apakah maksud Anda "' + mp.nama + '"?', '"' + data.nama + '" mirip dengan bahan yang sudah terdaftar. Pilih "Ya" supaya belanja ini dihitung sebagai ' + mp.nama + ' dan tidak terjadi input 2 kali.', 'Ya, pakai ' + mp.nama)) {
+          data.nama = mp.nama; $('#fNama', el).value = mp.nama; resep = false;
+          if (!data.satuan) data.satuan = mp.satuan;
+        }
+      }
       if (resep) data.bahanResep = true;
       let bad = false;
       if (!n) { errOn('Nom', 'Nominal wajib diisi dan lebih dari 0'); bad = true; }
@@ -2026,6 +2033,7 @@
       const anyFirst = !kasir && items.some((b) => !b.adaAwalLalu);
       const di = kat ? (r.diisi || {})[kat] : null;
       $('#soBody', m.el).innerHTML =
+        (r.belum && r.belum.length ? '<button class="alert" id="soBelum" style="margin-bottom:12px">⚠️ <span style="flex:1;text-align:left"><b>' + r.belum.length + ' bahan</b> di sheet Stok Opname belum terdaftar di Master Bahan' + (r.belum.some((b) => b.mirip && b.mirip.length) ? ', sebagian mirip nama yang sudah ada' : '') + '</span><span class="link">Tinjau ›</span></button>' : '') +
         (kats.length > 1 ? '<div class="chips" id="soKat" style="margin:-4px 0 10px"><button class="chip' + (!kat ? ' on' : '') + '" data-kat="">Semua</button>' + kats.map((k) => '<button class="chip' + (k === kat ? ' on' : '') + '" data-kat="' + esc(k) + '">' + esc(k) + '</button>').join('') + '</div>' : '') +
         (di ? '<div class="faint" style="font-size:12.5px;margin:-4px 2px 8px">Terakhir diisi <b>' + esc(di.oleh) + '</b> · ' + esc(di.waktu.slice(8, 10) + '/' + di.waktu.slice(5, 7) + ' ' + di.waktu.slice(11)) + '</div>' :
           (!kat && r.diisi && Object.keys(r.diisi).length ? '<div class="faint" style="font-size:12.5px;margin:-4px 2px 8px">Sudah diisi: ' + Object.entries(r.diisi).map(([k, v]) => esc(k) + ' (' + esc(v.oleh) + ')').join(', ') + '</div>' : '')) +
@@ -2038,6 +2046,7 @@
         '<button class="btn btn-primary" id="soSave" style="margin-top:12px">Simpan opname' + (kat ? ' ' + esc(kat) : '') + '</button>' +
         (kasir ? '' : '<button class="btn btn-ghost" id="soKatEdit" style="margin-top:10px">🏷️ Atur kategori bahan</button>');
       const kb = $('#soKat', m.el); if (kb) kb.onclick = (e) => { const c = e.target.closest('[data-kat]'); if (!c) return; m.close(); setTimeout(() => openStock(periode, c.dataset.kat), 240); };
+      const sb = $('#soBelum', m.el); if (sb) sb.onclick = () => { m.close(); setTimeout(() => openBelum(r.belum, () => openStock(periode, kat)), 240); };
       const ke = $('#soKatEdit', m.el); if (ke) ke.onclick = () => { m.close(); setTimeout(() => openBahanKat(() => openStock(periode, kat)), 240); };
       const calc = () => {
         let total = 0;
@@ -2066,6 +2075,61 @@
       };
     } catch (e) { $('#soBody', m.el).innerHTML = errBox(e, () => { m.close(); openStock(periode, kat); }); }
   }
+  /* Nama mirip ("Sirup karamel" ≈ "Sirup Caramel") — aturan sama dengan server */
+  const namaKunci = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '').replace(/ph/g, 'f').replace(/ck/g, 'k').replace(/c/g, 'k').replace(/q/g, 'k').replace(/x/g, 'ks').replace(/y/g, 'i').replace(/oe/g, 'u').replace(/dj/g, 'j').replace(/(.)\1+/g, '$1');
+  function jarakNama(a, b) { if (a === b) return 0; let p = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[b.length]; }
+  function namaMirip(a, b) {
+    const x = namaKunci(a), y = namaKunci(b); if (!x || !y) return false; if (x === y) return true;
+    const L = Math.max(x.length, y.length); if (L >= 5 && jarakNama(x, y) <= Math.max(1, Math.floor(L * 0.15))) return true;
+    const p = x.length < y.length ? x : y, q = p === x ? y : x; return p.length >= 6 && q.indexOf(p) >= 0 && q.length - p.length <= 4;
+  }
+  const bahanMirip = (nama) => (S.master.bahan || []).filter((b) => b.nama.toLowerCase() !== String(nama).trim().toLowerCase() && namaMirip(nama, b.nama));
+
+  /* Bahan di sheet Stok Opname yang belum ada di Master Bahan → tambah / gabungkan (cegah nama dobel) */
+  function openBelum(list, done) {
+    const st = list.map((b) => ({ mode: b.mirip && b.mirip.length ? '' : 'baru', satuan: b.satuan || '', kategori: '', harga: '' }));
+    const katList = [...new Set(['Kopi', 'Susu', 'Sirup', 'Pemanis', 'Bubuk', 'Kemasan', 'Lainnya'].concat((S.master.bahan || []).map((b) => b.kategori).filter(Boolean)))];
+    const m = openSheet('<h3>Bahan belum terdaftar</h3><p class="faint" style="font-size:12.5px;margin-top:-6px">Nama-nama ini ada di sheet Stok Opname tetapi belum ada di Master Bahan, jadi belum muncul di stok & resep. Tambahkan sebagai bahan baru, atau gabungkan bila sebenarnya bahan yang sama.</p>' +
+      '<datalist id="blKat">' + katList.map((k) => '<option value="' + esc(k) + '">').join('') + '</datalist><div id="blBody"></div>' +
+      '<button class="btn btn-primary" id="blSave" style="margin-top:6px">Simpan</button>');
+    const body = $('#blBody', m.el);
+    const sync = () => $$('.bl-item', body).forEach((c) => { const x = st[+c.dataset.i]; $$('[data-f]', c).forEach((f) => { x[f.dataset.f] = f.value; }); });
+    const draw = () => {
+      body.innerHTML = list.map((b, i) => {
+        const x = st[i], pilih = (v, l, cls) => '<button class="bl-opt' + (x.mode === v ? ' on' : '') + (cls ? ' ' + cls : '') + '" data-i="' + i + '" data-mode="' + esc(v) + '">' + l + '</button>';
+        return '<div class="card bl-item' + (x.mode === '' ? ' need' : '') + '" data-i="' + i + '"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(b.nama) + '</b><span class="faint" style="font-size:12px">' + esc(b.satuan || '') + (b.periode ? ' · opname ' + esc(b.periode) : '') + '</span></div>' +
+          ((b.mirip || []).length ? '<div class="bl-q">🤔 Apakah maksud Anda ' + b.mirip.map((mm) => '<b>' + esc(mm.nama) + '</b>' + (mm.terdaftar ? '' : ' <span class="faint">(juga belum terdaftar)</span>')).join(' atau ') + '?</div>' : '') +
+          '<div class="bl-opts">' + (b.mirip || []).map((mm) => pilih('gabung:' + mm.nama, 'Ya, sama dengan ' + esc(mm.nama))).join('') + pilih('baru', (b.mirip || []).length ? 'Bukan, bahan baru' : 'Tambahkan') + pilih('lewati', 'Lewati', 'skip') + '</div>' +
+          (x.mode === 'baru' ? '<div class="row2" style="margin-top:8px"><input class="input sm" data-f="satuan" value="' + esc(x.satuan) + '" placeholder="Satuan (Gram/ML/Pcs)"><input class="input sm" data-f="kategori" data-list="blKat" value="' + esc(x.kategori) + '" placeholder="Kategori" autocomplete="off"></div><input class="input sm" data-f="harga" inputmode="numeric" value="' + esc(x.harga) + '" placeholder="Harga per satuan (Rp, boleh diisi nanti)" style="margin-top:6px">' : '') +
+          (x.mode.indexOf('gabung:') === 0 ? '<div class="faint" style="font-size:12px;margin-top:6px">Baris opname & riwayat belanja bernama "' + esc(b.nama) + '" akan diganti menjadi "' + esc(x.mode.slice(7)) + '".</div>' : '') + '</div>';
+      }).join('');
+    };
+    body.onclick = (e) => { const o = e.target.closest('[data-mode]'); if (!o) return; sync(); st[+o.dataset.i].mode = o.dataset.mode; draw(); };
+    draw();
+    $('#blSave', m.el).onclick = async (e) => {
+      sync();
+      if (st.some((x) => x.mode === '')) { const i = st.findIndex((x) => x.mode === ''); fxRestart($$('.bl-item', body)[i], 'shake'); return toast('Pilih dulu untuk "' + list[i].nama + '": sama atau bahan baru?', 'err', 4000); }
+      const items = [];
+      for (let i = 0; i < list.length; i++) {
+        const x = st[i]; if (x.mode === 'lewati') continue;
+        if (x.mode === 'baru') { if (!x.satuan.trim()) return toast('Isi satuan untuk ' + list[i].nama, 'err'); items.push({ nama: list[i].nama, satuan: x.satuan.trim(), kategori: x.kategori.trim(), harga: +digits(x.harga) }); }
+        else {
+          const ke = x.mode.slice(7), tj = list.findIndex((b) => b.nama === ke);
+          if (tj >= 0 && st[tj].mode !== 'baru') return toast('"' + ke + '" belum ditambahkan. Pilih "Bukan, bahan baru" untuk ' + ke + ' dulu.', 'err', 4500);
+          items.push({ nama: list[i].nama, gabungKe: ke });
+        }
+      }
+      if (!items.length) { m.close(); return; }
+      busy(e.currentTarget, true, 'Menyimpan…');
+      try {
+        const r = await api('tambahBahan', { items });
+        S.master.bahan = r.bahan; LS.set('master', S.master);
+        toast([r.tambah ? r.tambah + ' bahan ditambahkan' : '', r.gabung ? r.gabung + ' nama digabung' : ''].filter(Boolean).join(' · '), 'ok', 4000);
+        m.close(); if (done) setTimeout(done, 240);
+      } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
+    };
+  }
+
   /* v4.2 — kategori bahan baku (untuk opname per kategori) */
   function openBahanKat(done) {
     const bahan = (S.master.bahan || []).slice().sort((a, b) => a.nama.localeCompare(b.nama));
@@ -2408,6 +2472,13 @@
         const it = list[+rs.dataset.res];
         if (dirty) return toast('Simpan daftar item dulu', 'warn');
         if (!it.satuan) return toast('Isi satuan resep dulu (mis. ml / gram), lalu simpan daftar', 'err', 4000);
+        const mp = bahanMirip(it.nama)[0];
+        if (mp && await confirmBox('Apakah maksud Anda "' + mp.nama + '"?', '"' + it.nama + '" mirip dengan bahan resep yang sudah ada. Pilih "Ya" untuk menggabungkan: riwayat belanja "' + it.nama + '" dihitung sebagai ' + mp.nama + '.', 'Ya, gabungkan')) {
+          busy(rs, true);
+          try { const r = await api('tambahBahan', { items: [{ nama: it.nama, gabungKe: mp.nama }] }); S.master.bahan = r.bahan; S.master.items = (S.master.items || []).filter((x) => x.nama !== it.nama); LS.set('master', S.master); list = S.master.items.slice(); draw(); toast(it.nama + ' digabung ke ' + mp.nama, 'ok'); }
+          catch (ex) { busy(rs, false); toast(ex.message, 'err', 4500); }
+          return;
+        }
         if (!await confirmBox('Jadikan bahan resep?', it.nama + ' akan masuk stok bahan baku (satuan ' + it.satuan + ') dan bisa dipilih di resep. Pembelian sebelumnya ikut dihitung sebagai stok masuk, harga awal dari pembelian terakhir. Pastikan satuannya sama dengan satuan di resep.', 'Jadikan bahan resep')) return;
         busy(rs, true);
         try { const r = await api('jadikanBahan', { nama: it.nama, satuan: it.satuan }); S.master.bahan = r.bahan; S.master.items = r.items; LS.set('master', S.master); list = r.items.slice(); draw(); toast(it.nama + ' sekarang bahan resep', 'ok'); }
