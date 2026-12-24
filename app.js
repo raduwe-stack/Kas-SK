@@ -165,6 +165,24 @@
 
   /* ---------------- API & antrian offline ---------------- */
   const err = (msg, extra) => Object.assign(new Error(msg), extra || {});
+  /* Simpanan tampilan di HP: data terakhir tiap fitur tampil seketika, lalu diperbarui di belakang.
+     Dibuang otomatis setiap ada perubahan data dari HP ini. */
+  const AKSI_BACA = { bootstrap: 1, list: 1, report: 1, shifts: 1, stokBahan: 1, stock: 1, purchases: 1, presensiList: 1, presensiFoto: 1, presensiRekap: 1,
+    asetList: 1, kasirUsers: 1, cekNamaBahan: 1, kasirToday: 1, rekap: 1, ping: 1, akunDetail: 1, racikan: 1 };
+  const swrMem = {};
+  function swrClear() { for (const k in swrMem) delete swrMem[k]; LS.del('swr'); }
+  function apiCached(action, data, onFresh) {
+    const key = (S.role || '') + '|' + action + '|' + JSON.stringify(data || {}), all = LS.get('swr', {}), hit = all[key];
+    const net = () => api(action, data).then((v) => {
+      swrMem[key] = Date.now();
+      const js = JSON.stringify(v), c = LS.get('swr', {});
+      if (js.length < 350000) { c[key] = { t: Date.now(), v }; const ks = Object.keys(c).sort((a, b) => c[a].t - c[b].t); while (ks.length > 14) delete c[ks.shift()]; LS.set('swr', c); }
+      return { v, berubah: !hit || JSON.stringify(hit.v) !== js };
+    });
+    if (!hit) return net().then((x) => x.v);
+    if (!swrMem[key] || Date.now() - swrMem[key] > 8000) net().then((x) => { if (x.berubah && onFresh) onFresh(x.v); }).catch(() => {});
+    return Promise.resolve(hit.v);
+  }
   async function api(action, data = {}, timeout = 45000) {
     if (!CFG.API_URL || /^TEMPEL/.test(CFG.API_URL)) throw err('URL Apps Script belum diisi di config.js', { user: true });
     const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), timeout);
@@ -177,6 +195,7 @@
     let j;
     try { j = await res.json(); } catch (e) { throw err('Respons server tidak valid. Periksa URL dan pengaturan deploy.'); }
     if (!j.ok) { if (j.auth) { forceLogout(); throw err(j.error, { auth: true }); } throw err(j.error || 'Gagal memproses.', { user: true }); }
+    if (!AKSI_BACA[action]) swrClear();   // ada perubahan data → simpanan tampilan dibuang
     return j;
   }
   const QUEUEABLE = { addSale: 1, addPettyCash: 1, addStaffMeal: 1, addTransaction: 1 };
@@ -269,7 +288,7 @@
     $('#okName', m.el).onclick = () => { S.name = $('#nm', m.el).value.trim().slice(0, 30); LS.set('name', S.name); m.close(); };
   }
   function forceLogout(msg) {
-    S.token = null; S.role = null; LS.del('token'); LS.del('role'); LS.del('exp'); LS.del('reps');
+    S.token = null; S.role = null; LS.del('token'); LS.del('role'); LS.del('exp'); LS.del('reps'); LS.del('swr');
     $$('.sheet,.backdrop,.dialog').forEach((x) => x.remove()); document.body.style.overflow = '';
     renderLogin(msg || 'Sesi berakhir. Silakan masukkan PIN lagi.');
   }
@@ -457,7 +476,8 @@
       body.innerHTML = (mode === 'semua' ? monthNav() : '') + skeleton(2);
       try {
         if (mode === 'rekap') return drawRekap();
-        const r = await api('presensiList', mode === 'tunggu' ? { status: 'Menunggu' } : { bulan });
+        const md = mode, bl = bulan;
+        const r = await apiCached('presensiList', mode === 'tunggu' ? { status: 'Menunggu' } : { bulan }, () => { if (document.body.contains(m.el) && mode === md && bulan === bl) draw(); });
         url = r.url;
         if (mode === 'tunggu') { S.master.presensiMenunggu = r.list.length; LS.set('master', S.master); }
         body.innerHTML = (mode === 'semua' ? monthNav() : '') + (r.list.length ? r.list.map(card).join('') :
@@ -469,7 +489,8 @@
     const drawRekap = async () => {
       body.innerHTML = monthNav() + skeleton(2);
       let rk;
-      try { rk = await api('presensiRekap', { bulan }); } catch (e) { body.innerHTML = monthNav() + errBox(e, drawRekap); return; }
+      const bl = bulan;
+      try { rk = await apiCached('presensiRekap', { bulan }, () => { if (document.body.contains(m.el) && mode === 'rekap' && bulan === bl) drawRekap(); }); } catch (e) { body.innerHTML = monthNav() + errBox(e, drawRekap); return; }
       if (mode !== 'rekap') return;
       const pc = (v) => (v * 100).toFixed(1).replace('.', ',') + '%';
       body.innerHTML = monthNav() + (rk.karyawan.length ? '<div class="card" style="padding:4px 14px">' +
@@ -1863,7 +1884,7 @@
     };
     const load = async () => {
       try {
-        const r = await api('shifts', { limit: 40 });
+        const r = await apiCached('shifts', { limit: 40 }, () => { if (document.body.contains(m.el)) load(); });
         const st = (x) => x.status === 'Buka' ? '<span class="pill ok">Buka</span>' : x.status === 'Ditutup' ? '<span class="pill warn">Setoran belum diterima</span>' : x.selisihSetoran ? '<span class="pill warn">Diterima, ' + (x.selisihSetoran < 0 ? 'kurang ' : 'lebih ') + rp(Math.abs(x.selisihSetoran)) + '</span>' : '<span class="pill">Diterima</span>';
         $('#shBody', m.el).innerHTML = r.shifts.length ? r.shifts.map((x) => '<div class="card" style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center"><b>' + esc(dayLabel(x.tanggal)) + '</b>' + st(x) + '</div>' +
           '<div class="faint" style="font-size:12.5px;margin:4px 0 8px">' + esc(x.kasir) + ' · ' + esc((x.dibuka || '').slice(11)) + (x.ditutup ? '–' + esc(x.ditutup.slice(11)) : '') + '</div>' +
@@ -1921,7 +1942,7 @@
   async function openStokBahan() {
     const m = openSheet('<h3>Stok bahan baku</h3><div id="sbBody">' + skeleton(2) + '</div>');
     try {
-      const r = await api('stokBahan');
+      const show = (r) => {
       const minus = r.items.filter((b) => b.stok < 0), kosong = r.items.filter((b) => b.stok === 0 && (b.masuk || b.jual || b.jatah));
       $('#sbBody', m.el).innerHTML = '<p class="faint" style="font-size:12.5px;margin-top:-4px">Stok = stok awal + bahan baku masuk − terpakai (resep × penjualan & jatah karyawan). Stok awal diambil dari hasil stok opname terakhir; bila belum pernah opname, dihitung dari 0. Data per ' + esc(r.waktu) + '.</p>' +
         '<div class="card" style="display:flex;justify-content:space-between;margin-bottom:12px"><b>Nilai stok (harga terakhir)</b><b class="num">' + rp(r.nilai) + '</b></div>' +
@@ -1935,6 +1956,8 @@
         '</tbody></table></div>' : '<p class="faint">Belum ada bahan di sheet Master Bahan.</p>');
       const q = $('#sbQ', m.el);
       if (q) q.oninput = () => { const v = q.value.trim().toLowerCase(); $$('tr[data-n]', m.el).forEach((tr) => { tr.style.display = !v || tr.dataset.n.includes(v) ? '' : 'none'; }); };
+      };
+      show(await apiCached('stokBahan', {}, (v) => { if (document.body.contains(m.el)) show(v); }));
     } catch (e) { $('#sbBody', m.el).innerHTML = errBox(e, () => { m.close(); openStokBahan(); }); }
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
@@ -2026,7 +2049,7 @@
     const m = openSheet('<h3>Stok opname bahan</h3><div class="field"><label>Periode</label><input type="month" class="input" id="soP" value="' + periode + '" max="' + blnIni + '"' + (minP ? ' min="' + minP + '"' : '') + '></div><div id="soBody">' + skeleton(2) + '</div>');
     $('#soP', m.el).onchange = (e) => { m.close(); setTimeout(() => openStock(e.target.value, kat), 240); };
     try {
-      const r = await api('stock', { periode });
+      const show = (r) => {
       const kats = [...new Set(r.items.map((b) => b.kategori || 'Lainnya'))].sort();
       if (kat && !kats.includes(kat)) kat = '';
       const items = r.items.filter((b) => !kat || (b.kategori || 'Lainnya') === kat);
@@ -2061,7 +2084,7 @@
         });
         const nl = $('#soNilai', m.el); if (nl) nl.innerHTML = '<span class="' + (total < 0 ? 'down' : 'up') + '">' + rp(total) + '</span>';
       };
-      m.el.addEventListener('input', (e) => { if (e.target.matches('[data-op],[data-awal]')) calc(); });
+      $('#soBody', m.el).oninput = (e) => { if (e.target.matches('[data-op],[data-awal]')) calc(); };
       calc();
       $('#soSave', m.el).onclick = async (e) => {
         const values = {}, awal = {};
@@ -2073,6 +2096,10 @@
           toast('Opname' + (kat ? ' ' + kat : '') + ' tersimpan' + (x.nilaiSelisih != null ? ' · nilai selisih ' + rp(x.nilaiSelisih) : ''), 'ok', 4000); m.close();
         } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
       };
+      };
+      // data baru dari server hanya ditampilkan bila belum ada angka yang diketik
+      const diketik = () => $$('[data-op],[data-awal]', m.el).some((x) => x.value !== x.defaultValue);
+      show(await apiCached('stock', { periode }, (v) => { if (document.body.contains(m.el) && !diketik()) show(v); }));
     } catch (e) { $('#soBody', m.el).innerHTML = errBox(e, () => { m.close(); openStock(periode, kat); }); }
   }
   /* Nama mirip ("Sirup karamel" ≈ "Sirup Caramel") — aturan sama dengan server */
@@ -2206,13 +2233,16 @@
           '<span class="as-k">' + o.baik + ' baik' + (o.rusak ? ' · <b class="down">' + o.rusak + ' rusak</b>' : '') + (o.hilang ? ' · <b class="down">' + o.hilang + ' hilang</b>' : '') + (o.baik + o.rusak !== o.sebelum ? '<br><span class="faint">sebelumnya ' + o.sebelum + '</span>' : '') + '</span></div>').join('') + '</div>' : '<div class="empty">Belum ada riwayat hitung aset</div>';
       }
     };
-    const load = async () => { data = await api('asetList', {}); if (!data.kategori) data.kategori = []; };
+    const load = async (cepat) => {
+      data = await (cepat ? apiCached('asetList', {}, (v) => { data = v; if (!data.kategori) data.kategori = []; if (document.body.contains(m.el) && (mode === 'kondisi' || mode === 'riwayat')) draw(); }) : api('asetList', {}));
+      if (!data.kategori) data.kategori = [];
+    };
     m.el.addEventListener('click', (e) => {
       const t = e.target.closest('[data-at]'); if (t) { mode = t.dataset.at; return draw(); }
       const k = e.target.closest('[data-ak]'); if (k) { kat = k.dataset.ak; return draw(); }
     });
     draw();
-    try { await load(); draw(); } catch (e) { body.innerHTML = errBox(e, () => { m.close(); openAset(mode); }); }
+    try { await load(true); draw(); } catch (e) { body.innerHTML = errBox(e, () => { m.close(); openAset(mode); }); }
   }
 
   function openHpp() {
@@ -2238,7 +2268,7 @@
       body.innerHTML = skeleton(3);
       const p = per.find((x) => x[0] === cur);
       try {
-        const r = await api('purchases', { from: p[2], to: '' });
+        const r = await apiCached('purchases', { from: p[2], to: '' }, () => { if (document.body.contains(m.el) && per.find((x) => x[0] === cur) === p) load(); });
         if (!r.kategori.length) { body.innerHTML = '<div class="empty">Belum ada pembelian pada periode ini</div>'; return; }
         body.innerHTML = '<div class="card hero" style="padding:16px"><div class="label">Total pembelian</div><div class="big num">' + rp(r.total) + '</div><div class="label">' + r.kategori.length + ' kategori</div></div>' +
           r.kategori.map((c) => '<details class="card" style="margin-top:10px;padding:12px 14px"><summary style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span><b>' + esc(c.kategori) + '</b><div class="faint" style="font-size:12px">' + c.items.length + ' barang · ' + c.kali + '× beli</div></span><b class="num">' + rp(c.total) + '</b></summary>' +
@@ -2632,7 +2662,7 @@
         try { const r = await api('saveKasirUser', { id: u.id, nama: u.nama, aktif: !u.aktif }); toast(u.nama + (u.aktif ? ' dinonaktifkan' : ' diaktifkan'), 'ok'); draw(r.users); } catch (ex) { tg.disabled = false; toast(ex.message, 'err'); }
       };
     };
-    api('kasirUsers').then((r) => draw(r.users)).catch((e) => { $('#uBody', el).innerHTML = errBox(e, () => { m.close(); openUsers(); }); });
+    apiCached('kasirUsers', {}, (v) => { if (document.body.contains(m.el) && !$('.sheet:not(:last-child)')) draw(v.users); }).then((r) => draw(r.users)).catch((e) => { $('#uBody', el).innerHTML = errBox(e, () => { m.close(); openUsers(); }); });
   }
   function editUser(u, users, done) {
     const m = openSheet('<h3>' + (u ? 'Ubah kasir' : 'Tambah kasir') + '</h3>' +
