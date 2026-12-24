@@ -69,7 +69,7 @@
   function toast(msg, type = '', ms = 2800) {
     const t = document.createElement('div');
     t.className = 'toast ' + type;
-    t.innerHTML = '<b>' + (type === 'ok' ? '✓' : type === 'err' ? '!' : type === 'warn' ? '⏳' : '•') + '</b><span>' + esc(msg) + '</span>';
+    t.innerHTML = '<b>' + (type === 'ok' ? (document.body.classList.contains('fx1') ? '<svg class="fx-ck" viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></svg>' : '✓') : type === 'err' ? '!' : type === 'warn' ? '⏳' : '•') + '</b><span>' + esc(msg) + '</span>';
     $('#toasts').appendChild(t);
     setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 260); }, ms);
   }
@@ -269,7 +269,7 @@
     $('#okName', m.el).onclick = () => { S.name = $('#nm', m.el).value.trim().slice(0, 30); LS.set('name', S.name); m.close(); };
   }
   function forceLogout(msg) {
-    S.token = null; S.role = null; LS.del('token'); LS.del('role'); LS.del('exp');
+    S.token = null; S.role = null; LS.del('token'); LS.del('role'); LS.del('exp'); LS.del('reps');
     $$('.sheet,.backdrop,.dialog').forEach((x) => x.remove()); document.body.style.overflow = '';
     renderLogin(msg || 'Sesi berakhir. Silakan masukkan PIN lagi.');
   }
@@ -381,6 +381,7 @@
       const sn = $('#prsSnap', act); if (sn) sn.onclick = () => {
         if (!vid.videoWidth) return toast('Kamera belum siap, tunggu sebentar', 'warn');
         shotAt = srvNow(); shot = prsShot(vid, vid.videoWidth, vid.videoHeight, true, shotAt); preview();
+        if (fxLv()) { const fl = document.createElement('div'); fl.className = 'fx-flash'; $('.prs-cam', v).append(fl); setTimeout(() => fl.remove(), 500); }
       };
     };
     const preview = () => {
@@ -482,7 +483,8 @@
         const r = await api('presensiVerify', { id, status: vb.dataset.v });
         S.master.presensiMenunggu = r.pending; LS.set('master', S.master);
         toast(vb.dataset.v === 'Disetujui' ? 'Disetujui · dihitung hadir' : 'Ditolak · karyawan diminta foto ulang', 'ok');
-        if (mode === 'tunggu') { c.remove(); if (!$('.prs-card', body)) draw(); } else draw();
+        const gone = () => { c.remove(); if (!$('.prs-card', body)) draw(); };
+        if (mode === 'tunggu') { if (fxLv()) { c.classList.add(vb.dataset.v === 'Disetujui' ? 'fx-ok' : 'fx-no'); setTimeout(gone, 380); } else gone(); } else draw();
       } catch (e2) { busy(vb, false); toast(e2.message, 'err', 4000); }
     });
     draw();
@@ -541,6 +543,123 @@
   }
 
   /* ============================================================
+     EFEK TAMPILAN (v4.1) — ringan: hanya transform & opacity, tanpa ambil data tambahan.
+     Level: 0 = mati, 1 = ringan, 2 = lengkap. Owner: Aktif = 2. Kasir: diatur owner (bawaan Ringan).
+     Otomatis mati bila HP diatur "Kurangi animasi"; HP yang terukur lambat turun satu tingkat.
+     ============================================================ */
+  const FX = { slow: false, measured: false };
+  const fxReduce = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
+  function fxLv() {
+    const s = (S.master && S.master.settings) || {};
+    if (fxReduce()) return 0;
+    let lv = S.role === 'owner' ? (s.efekOwner === false ? 0 : 2) : ({ mati: 0, lengkap: 2 }[s.efekKasir] != null ? { mati: 0, lengkap: 2 }[s.efekKasir] : 1);
+    if (FX.slow && lv > 1) lv = 1;
+    return lv;
+  }
+  function fxApply() {
+    const lv = fxLv();
+    document.body.classList.toggle('fx1', lv >= 1);
+    document.body.classList.toggle('fx2', lv >= 2);
+    if (window.Chart) window.Chart.defaults.animation = lv >= 2 ? { duration: 650, easing: 'easeOutQuart' } : false;
+    if (!FX.measured && lv) fxMeasure();
+  }
+  // Ukur kelancaran HP sekali: 40 frame. Rata-rata > 34 ms/frame (< 30 fps) dianggap lambat.
+  function fxMeasure() {
+    FX.measured = true;
+    let n = 0, t0 = 0;
+    const f = (t) => { if (!t0) t0 = t; if (++n < 40) return requestAnimationFrame(f); if ((t - t0) / 39 > 34) { FX.slow = true; fxApply(); } };
+    setTimeout(() => requestAnimationFrame(f), 1500);
+  }
+  const fxVib = (ms) => { if (fxLv() && (S.master.settings || {}).efekGetar !== false && navigator.vibrate) try { navigator.vibrate(ms); } catch (e) { /* */ } };
+  const fxRestart = (el, cls) => { if (!el || !fxLv()) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); };
+  // Angka uang menghitung naik dari 0 (hanya level lengkap, hanya saat tampilan baru dibuka)
+  function fxCount(root) {
+    if (fxLv() < 2 || !root) return;
+    $$('.big.num, .stat .v.num', root).forEach((el) => {
+      const txt = el.textContent, m = /^(−|-)?Rp\s?([\d.]+)$/.exec(txt.trim()); if (!m) return;
+      const to = Number(m[2].replace(/\./g, '')), neg = !!m[1]; if (!to) return;
+      const t0 = performance.now(), dur = 750;
+      const step = (t) => { if (!document.body.contains(el)) return; const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = (neg ? '−' : '') + rp(Math.round(to * e)); if (k < 1) requestAnimationFrame(step); else el.textContent = txt; };
+      requestAnimationFrame(step);
+    });
+  }
+  // Isi baru muncul berurutan (sekali per pembukaan tab)
+  function fxIn(root, count) {
+    if (!root || fxLv() < 2 || !S.fxFresh) return;
+    S.fxFresh = false;
+    root.classList.add('fx-in'); setTimeout(() => root.classList.remove('fx-in'), 1200);
+    if (count) fxCount(root);
+  }
+  // "+1" melayang dari titik ketuk
+  function fxPlus(x, y) {
+    if (fxLv() < 1) return;
+    const f = document.createElement('span'); f.className = 'fx-plus'; f.textContent = '+1';
+    f.style.left = (x - 10) + 'px'; f.style.top = (y - 18) + 'px';
+    document.body.append(f); setTimeout(() => f.remove(), 700);
+  }
+  // Centang besar "Tersimpan"
+  function fxSaved(label) {
+    fxVib(30);
+    if (fxLv() < 1) return;
+    const d = document.createElement('div'); d.className = 'fx-done';
+    d.innerHTML = '<svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="26"/><path d="M15 27l7 7 15-16"/></svg><b>' + esc(label || 'Tersimpan') + '</b>';
+    document.body.append(d); setTimeout(() => d.classList.add('out'), 750); setTimeout(() => d.remove(), 1000);
+  }
+  // Konfeti kecil (lengkap saja, 16 potong)
+  function fxConfetti() {
+    if (fxLv() < 2) return;
+    const box = document.createElement('div'); box.className = 'fx-conf';
+    const cols = ['#D6F35B', '#06413D', '#E8A21F', '#138A5A', '#E0533A'];
+    box.innerHTML = Array.from({ length: 16 }, (_, i) => '<i style="left:' + (5 + Math.random() * 90) + '%;background:' + cols[i % 5] + ';--x:' + Math.round(Math.random() * 80 - 40) + 'px;--r:' + Math.round(Math.random() * 540 - 270) + 'deg;animation-delay:' + Math.round(Math.random() * 300) + 'ms"></i>').join('');
+    document.body.append(box); setTimeout(() => box.remove(), 2000);
+  }
+  // Struk kecil keluar di pojok saat mencetak (lengkap saja)
+  function fxStruk(n) {
+    if (fxLv() < 2) return;
+    const tot = (n.items || []).reduce((s, x) => s + x.harga * x.qty, 0);
+    const d = document.createElement('div'); d.className = 'fx-struk';
+    d.innerHTML = '<div class="p"><b>' + esc(cafe()) + '</b>' + (n.items || []).slice(0, 4).map((x) => '<div>' + esc(x.nama) + ' ×' + x.qty + '</div>').join('') + '<div class="t">TOTAL ' + rp(tot) + '</div></div>';
+    document.body.append(d); setTimeout(() => d.classList.add('out'), 1900); setTimeout(() => d.remove(), 2300);
+  }
+  // Salju (Natal) & kembang api (Tahun Baru) di Beranda owner — berhenti sendiri, tidak jalan di latar belakang
+  function fxSeason() {
+    const s = (S.master && S.master.settings) || {};
+    if (fxLv() < 2 || FX.slow || s.efekMusim === false || S.role !== 'owner') return;
+    const t = bizToday().slice(5), host = $('.screen');
+    if (!host) return;
+    if (t >= '12-20' && t <= '12-30') return fxSnow();
+    if ((t === '12-31' || t === '01-01') && !sessionStorage.getItem('fxFw')) { try { sessionStorage.setItem('fxFw', '1'); } catch (e) { /* */ } fxFireworks(); }
+  }
+  function fxSnow() {
+    if ($('#fxSnow')) return;
+    const c = document.createElement('canvas'); c.id = 'fxSnow'; c.className = 'fx-snow'; document.body.append(c);
+    const w = c.width = innerWidth, h = c.height = Math.min(innerHeight, 520), ctx = c.getContext('2d');
+    const f = Array.from({ length: 28 }, () => ({ x: Math.random() * w, y: Math.random() * h - h, r: 1 + Math.random() * 2.2, s: .4 + Math.random() * .7, d: Math.random() * 6 }));
+    const t0 = performance.now();
+    const tick = (t) => {
+      if (!document.body.contains(c) || S.tab !== 'home') return c.remove();
+      const age = t - t0, a = age > 7000 ? Math.max(0, 1 - (age - 7000) / 1000) : 1;
+      ctx.clearRect(0, 0, w, h); ctx.fillStyle = 'rgba(255,255,255,' + (.9 * a) + ')';
+      f.forEach((p) => { p.y += p.s; p.x += Math.sin(t / 900 + p.d) * .3; if (p.y > h) p.y = -5; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill(); });
+      if (a > 0 && !document.hidden) requestAnimationFrame(tick); else c.remove();
+    };
+    requestAnimationFrame(tick);
+  }
+  function fxFireworks() {
+    const box = document.createElement('div'); box.className = 'fx-fw'; document.body.append(box);
+    const cols = ['#D6F35B', '#FEFEE2', '#E8A21F', '#7fe0c0'];
+    for (let k = 0; k < 3; k++) setTimeout(() => {
+      const cx = 40 + Math.random() * (innerWidth - 80), cy = 90 + Math.random() * 120;
+      for (let i = 0; i < 16; i++) {
+        const s = document.createElement('i'), a = i / 16 * Math.PI * 2, d = 40 + Math.random() * 30;
+        s.style.cssText = 'left:' + cx + 'px;top:' + cy + 'px;background:' + cols[(i + k) % 4] + ';--dx:' + Math.round(Math.cos(a) * d) + 'px;--dy:' + Math.round(Math.sin(a) * d + 20) + 'px';
+        box.append(s);
+      }
+    }, k * 380);
+    setTimeout(() => box.remove(), 2400);
+  }
+
+  /* ============================================================
      START
      ============================================================ */
   async function start() {
@@ -554,7 +673,7 @@
       const had = !!S.master && !!$('#view');
       const m = await api('bootstrap');
       if (m.saldo === undefined && S.master && S.master.saldo) m.saldo = S.master.saldo;
-      S.master = m; LS.set('master', m); setSrvTime(m.now);
+      S.master = m; LS.set('master', m); setSrvTime(m.now); fxApply();
       // pemilik yang layarnya sudah tampil: cukup segarkan view aktif tanpa membangun ulang seluruh layar
       if (had && S.role === 'owner') rerender(S.tab, () => showTab(S.tab, true))(); else route();
       flush(); flushPresensi();
@@ -632,11 +751,14 @@
       if (c && root.contains(c) && c.closest('#' + P + 'Cats')) { cat = c.dataset.cat; $$('#' + P + 'Cats .chip', root).forEach((x) => x.classList.toggle('on', x === c)); drawGrid(); return; }
       const m = e.target.closest('[data-menu]');
       if (m && grid.contains(m)) {
+        const wasEmpty = !Object.values(cart).some((v) => v > 0);
         cart[m.dataset.menu] = (cart[m.dataset.menu] || 0) + 1; if (navigator.vibrate) navigator.vibrate(8);
+        fxPlus(e.clientX, e.clientY);
         // dari hasil pencarian: kosongkan kotak cari agar langsung bisa mengetik menu berikutnya
         if (q) { const se = $('#' + P + 'Search', root); se.value = ''; q = ''; }
         draw();
-        const bar = $('.cart-bar', host); if (bar) { bar.classList.remove('pulse'); void bar.offsetWidth; bar.classList.add('pulse'); }
+        const bar = $('.cart-bar', host); if (bar) { bar.classList.remove('pulse'); void bar.offsetWidth; bar.classList.add('pulse'); fxRestart($('.cb-n b', bar), 'fx-pop'); if (wasEmpty) fxRestart(bar, 'fx-rise'); }
+        fxRestart($('[data-menu="' + CSS.escape(m.dataset.menu) + '"] .q', grid), 'fx-pop');
       }
     });
     const searchEl = $('#' + P + 'Search', root);
@@ -649,7 +771,7 @@
       if (e.target.id === P + 'Meja') { meja = e.target.value; return; }
       if (e.target.id !== P + 'Tunai') return;
       e.target.value = fmtDigits(e.target.value); tunai = Number(digits(e.target.value)) || 0;
-      const k = $('#' + P + 'Kembali', host); if (k) k.innerHTML = kembaliText(tunai, total());
+      const k = $('#' + P + 'Kembali', host); if (k) { k.innerHTML = kembaliText(tunai, total()); fxRestart(k.lastElementChild || k, 'fx-roll'); }
     });
     const tunaiHTML = (tot) => {
       const opsi = [...new Set([20000, 50000, 100000].filter((x) => x > tot))].slice(0, 3);
@@ -661,11 +783,21 @@
       if (e.target.closest('[data-open]')) { open = true; return drawCart(); }
       if (e.target.closest('[data-close]')) { open = false; return drawCart(); }
       const inc = e.target.closest('[data-inc]'), dec = e.target.closest('[data-dec]'), pay = e.target.closest('[data-pay]');
-      if (inc) { cart[inc.dataset.inc]++; return draw(); }
-      if (dec) { const k = dec.dataset.dec; cart[k]--; if (cart[k] <= 0) delete cart[k]; return draw(); }
+      const roll = (k) => fxRestart($('[data-inc="' + CSS.escape(k) + '"]', host) && $('[data-inc="' + CSS.escape(k) + '"]', host).previousElementSibling, 'fx-roll');
+      if (inc) { cart[inc.dataset.inc]++; draw(); return roll(inc.dataset.inc); }
+      if (dec) {
+        const k = dec.dataset.dec; cart[k]--;
+        if (cart[k] <= 0) {
+          delete cart[k];
+          const ln = dec.closest('.cart-line');
+          if (ln && fxLv() && Object.keys(cart).some((x) => cart[x] > 0)) { ln.classList.add('fx-gone'); return setTimeout(draw, 230); }
+          return draw();
+        }
+        draw(); return roll(k);
+      }
       if (pay) { S.metode = pay.dataset.pay; LS.set('metode', S.metode); return drawCart(); }
       const tq = e.target.closest('[data-tunai]');
-      if (tq) { tunai = tq.dataset.tunai === 'pas' ? total() : Number(tq.dataset.tunai); return drawCart(); }
+      if (tq) { tunai = tq.dataset.tunai === 'pas' ? total() : Number(tq.dataset.tunai); drawCart(); const k = $('#' + P + 'Kembali', host); return fxRestart(k && (k.lastElementChild || k), 'fx-roll'); }
       const save = e.target.closest('#' + P + 'Save'); if (!save) return;
       const items = Object.entries(cart).filter(([k, v]) => v > 0 && byName[k]).map(([nama, qty]) => ({ nama, qty }));
       if (!items.length) return toast('Pilih menu dulu', 'err');
@@ -687,7 +819,7 @@
      KASIR
      ============================================================ */
   function renderKasir() {
-    destroyCharts();
+    destroyCharts(); fxApply();
     const sh = S.master.shift;
     app.innerHTML = '<div class="topbar"><div class="tb-brand"><img class="tb-logo" src="icons/logo.png" alt=""><div><div class="sub">' + esc(dayLabel(bizToday())) + (sh && sh.tanggal !== todayStr() ? ' · shift berjalan' : '') + presensiChip() + ' · <button class="ver-link" id="kVer">v' + esc(VERSI[0].v) + '</button></div><h1>Halo' + (S.name ? ', ' + esc(S.name) : '') + ' 👋</h1></div></div>' +
       '<div style="display:flex;gap:8px"><button class="icon-btn" id="kSync">' + I.sync + '<span class="badge-dot q-badge hidden">0</span></button><button class="icon-btn" id="kOut">' + I.out + '</button></div></div>' +
@@ -772,6 +904,7 @@
       const r = await submit('addSale', { id, items, metode, pemesan: ex.pemesan, meja: ex.meja });
       if (r.queued) toast('Tidak ada sinyal. Disimpan di HP & dikirim otomatis nanti.', 'warn', 4000);
       else toast('Tersimpan ' + rp(total) + ' (' + metode + ')', 'ok');
+      fxSaved(r.queued ? 'Tersimpan di HP' : 'Tersimpan');
       if (S.master.settings.notaOtomatis !== false) autoPrint({ id, waktu: new Date(), kasir: S.name, items: ex.priced, metode, tunai: ex.tunai, pemesan: ex.pemesan, meja: ex.meja });
       loadKasir();
     } });
@@ -1033,6 +1166,7 @@
           LS.del('denom'); LS.set('lastClose', { tanggal: res.tanggal || bizToday(), setoran: res.setoran, qris: res.qris, selisih: res.selisih });
           S.master.shift = null; S.master.closedToday = new Date().toTimeString().slice(0, 5); LS.set('master', S.master); S.ktab = 'jual';
           renderKasir();
+          if (!res.selisih && !res.selisihQris) setTimeout(fxConfetti, 250);
           openSheet('<h3>Shift ditutup ✓</h3><div class="card hero" style="padding:18px;margin-bottom:12px"><div class="label">Serahkan setoran ke owner</div><div class="big num">' + rp(res.setoran) + '</div><div class="label">Sisakan ' + rp(res.modal) + ' di laci untuk besok</div></div>' +
             '<div class="card"><div style="display:flex;justify-content:space-between"><span class="muted">Penjualan Cash</span><b class="num">' + rp(res.cash) + '</b></div><div style="display:flex;justify-content:space-between;margin-top:6px"><span class="muted">Penjualan QRIS</span><b class="num">' + rp(res.qris) + '</b></div>' +
             '<div style="display:flex;justify-content:space-between;margin-top:6px;padding-top:8px;border-top:1px dashed var(--line)"><b>Total penjualan</b><b class="num">' + rp(res.cash + res.qris) + '</b></div>' +
@@ -1048,6 +1182,7 @@
      OWNER
      ============================================================ */
   function renderOwner() {
+    fxApply();
     app.innerHTML = '<div id="top"></div><div id="view"></div><nav class="nav"><div class="nav-inner">' +
       navBtn('home', I.home, 'Beranda') + navBtn('history', I.list, 'Riwayat') + '<div><button class="fab" id="fab" aria-label="Tambah Transaksi">' + I.plus + '</button></div>' +
       navBtn('report', I.chart, 'Laporan') + navBtn('more', I.more, 'Lainnya') + '</div></nav>';
@@ -1062,7 +1197,7 @@
     $('#tSync').onclick = async (e) => { const b = e.currentTarget; b.style.animation = 'spin 1s linear infinite'; await flush(); S.cache = {}; LS.del('snap'); await Promise.all([reloadMaster(), showTab(S.tab, true)]); b.style.animation = ''; };
   }
   function showTab(tab, keep) {
-    S.tab = tab; destroyCharts();
+    S.tab = tab; destroyCharts(); S.fxFresh = !keep;
     $$('.nav-btn').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
     if (!keep) window.scrollTo(0, 0);
     return ({ home: viewHome, history: viewHistory, report: viewReport, more: viewMore })[tab]();
@@ -1347,6 +1482,7 @@
       insight('☕', 'Menu terlaris', topMenu ? esc(topMenu[0]) + ' — ' + topMenu[1] + ' terjual' : 'Belum ada penjualan', topMenu ? 'omset' : '') +
       (worst ? insight('💸', 'HPP tertinggi', esc(worst.nama) + ' — ' + Math.round(worst.hpp / worst.harga * 100) + '% dari harga jual', 'hpp') : '') + '</div>' +
       '<div class="section-title"><h2>Transaksi terbaru</h2><a href="#" id="seeAll">Lihat semua</a></div><div class="card" style="padding:4px 12px" id="recent">' + (recent.length ? txList(recent) : '<div class="empty"><div class="e">🧾</div>Belum ada transaksi</div>') + '</div>';
+    fxIn($('#homeBody'), true); fxSeason(); prefetchReport();
     $('#seeAll').onclick = (e) => { e.preventDefault(); showTab('history'); };
     $$('[data-tgl]', $('#homeBody')).forEach((b) => { b.onclick = () => { Object.assign(S.hist, { from: b.dataset.tgl, to: b.dataset.tgl, kasir: '', q: '', jenis: '', cc: '', ex: null }); showTab('history'); }; });
     $$('[data-ksr]', $('#homeBody')).forEach((b) => { b.onclick = () => { Object.assign(S.hist, { from: r.from, to: r.to, kasir: b.dataset.ksr, q: '', jenis: '', cc: '', ex: null }); showTab('history'); }; });
@@ -1386,7 +1522,7 @@
       days.forEach((day) => { html += '<div class="day-head"><span>' + esc(dayLabel(day)) + '</span><span class="num">' + rp(dayTot[day]) + '</span></div><div class="card" style="padding:2px 12px">' + txList(byDay[day]) + '</div>'; });
       if (list.length > h.limit) html += '<button class="btn btn-ghost" id="more" style="margin-top:14px">Tampilkan lebih banyak (' + (list.length - h.limit) + ')</button>';
       else if (h.from) html += '<button class="btn btn-ghost" id="prevM" style="margin-top:14px">‹ Muat juga bulan sebelumnya</button>';
-      host.innerHTML = html;
+      host.innerHTML = html; fxIn(host);
       const m = $('#more'); if (m) m.onclick = () => { h.limit += 150; draw(); };
       const pm = $('#prevM'); if (pm) pm.onclick = () => { const f = parseYmd(h.from); h.from = ymd(new Date(f.getFullYear(), f.getMonth() - (f.getDate() === 1 ? 1 : 0), 1)); $('#hFrom').value = h.from; load(); };
     };
@@ -1547,10 +1683,19 @@
     $('#rMonth').onchange = (e) => { S.month = e.target.value || S.month; destroyCharts(); viewReport(); };
     $('#rRekap').onclick = () => openRekap(S.month.slice(0, 4));
     if ($('#rBody')) { const pb = document.createElement('button'); pb.className = 'btn btn-primary'; pb.style.marginTop = '12px'; pb.innerHTML = '📄 Unduh laporan PDF (A4)'; pb.onclick = () => openReportPdf(S.month); $('#rBody').before(pb); }
-    let rep, rows;
-    try { [rep, rows] = await Promise.all([api('report', { month: S.month }).then((x) => x.report), getRows(S.month + '-01', S.month + '-31')]); }
-    catch (e) { if ($('#rBody')) $('#rBody').innerHTML = errBox(e, viewReport); return; }
-    if (S.tab !== 'report' || !$('#rBody')) return;
+    // v4.0.2: laporan terakhir disimpan di HP → langsung tampil, lalu diperbarui diam-diam di belakang
+    const mon = S.month;
+    let rep = repCache(mon), rows, drawn = '';
+    const repP = fetchReport(mon);
+    try {
+      [rows, rep] = await Promise.all([
+        getRows(mon + '-01', mon + '-31', { onFresh: () => { if (S.tab === 'report' && S.month === mon) getRows(mon + '-01', mon + '-31').then((x) => { rows = x; drawn = ''; render(); }).catch(() => {}); } }),
+        rep ? Promise.resolve(rep) : repP]);
+    } catch (e) { if ($('#rBody')) $('#rBody').innerHTML = errBox(e, viewReport); return; }
+    repP.then((nr) => { if (S.tab === 'report' && S.month === mon && JSON.stringify(nr) !== JSON.stringify(rep)) { rep = nr; render(); } }).catch(() => {});
+    const render = () => {
+    if (S.tab !== 'report' || !$('#rBody') || S.month !== mon) return;
+    const sig = JSON.stringify(rep) + rows.length; if (sig === drawn) return; drawn = sig; destroyCharts();
     const p = (v) => rep.omset ? ' <span class="faint" style="font-weight:500">' + (v / rep.omset * 100).toFixed(1) + '%</span>' : '';
     const opex = top(rep.opex), lain = top(rep.lain);
     const target = S.master.settings.targetHpp;
@@ -1577,6 +1722,27 @@
       '<div class="section-title"><h2>Budget vs realisasi</h2></div><div class="card">' + (rep.budget.length ? rep.budget.map((c) => { const pc = c.real / c.budget * 100, warn = c.jenis === 'pengeluaran' && pc > 100; return '<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:13.5px"><span>' + esc(c.nama) + (c.jenis === 'pemasukan' ? ' <span class="tag">target</span>' : '') + '</span><span class="num ' + (warn ? 'down' : '') + '">' + rpShort(c.real) + ' / ' + rpShort(c.budget) + ' · ' + Math.round(pc) + '%</span></div><div class="bar' + (warn ? ' warn' : '') + '"><i style="width:' + Math.min(100, pc) + '%"></i></div></div>'; }).join('') : '<div class="faint">Belum ada budget di sheet Master Cost Center</div>') + '</div>' +
       '<div class="section-title"><h2>Saldo per akun</h2><span class="faint" style="font-size:12px">semua waktu</span></div><div class="card" style="padding:4px 16px">' + Object.entries(rep.saldo.akun).map(([k, v]) => line(esc(k), rp(v))).join('') + '</div>';
     drawReportCharts(rows, opex.concat(rep.jatahHpp ? [['Jatah karyawan', rep.jatahHpp]] : []), rep.month);
+    fxIn($('#rBody'), true);
+    };
+    render();
+  }
+  /* v4.0.2 — simpanan laporan di HP (4 bulan terakhir yang dibuka) */
+  function repCache(mon) { const c = LS.get('reps', {}); return c[mon] || null; }
+  const repLoading = {};
+  function fetchReport(mon) {
+    if (repLoading[mon]) return repLoading[mon];
+    repLoading[mon] = api('report', { month: mon }).then((x) => {
+      const r = x.report, c = LS.get('reps', {});
+      c[mon] = r; const ks = Object.keys(c).sort(); while (ks.length > 4) delete c[ks.shift()];
+      LS.set('reps', c); return r;
+    }).finally(() => { setTimeout(() => { delete repLoading[mon]; }, 3000); });
+    return repLoading[mon];
+  }
+  // Disiapkan saat Beranda dibuka (sekali per 5 menit), supaya menu Laporan langsung siap
+  function prefetchReport() {
+    if (S.role !== 'owner' || Date.now() - (prefetchReport.t || 0) < 300000) return;
+    prefetchReport.t = Date.now();
+    setTimeout(() => { if (navigator.onLine !== false) fetchReport(S.month || todayStr().slice(0, 7)).catch(() => {}); }, 2500);
   }
   function drawReportCharts(rows, opex, month) {
     const leg = $('#cLeg');
@@ -1741,6 +1907,17 @@
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '4.1', tgl: 'Desember 2026', judul: 'Efek tampilan', isi: [
+      'Owner: kartu Beranda & Laporan muncul berurutan, angka menghitung naik, grafik tumbuh, riwayat masuk berurutan',
+      'Owner: kartu presensi terlempar saat disetujui/ditolak, centang tergambar di notifikasi, salju Natal & kembang api Tahun Baru',
+      'Kasir (bawaan Ringan): +1 melayang, keranjang memantul & naik, jumlah dan kembalian berganti halus, centang besar saat tersimpan + getar, kilat kamera presensi',
+      'Kasir Lengkap: ditambah struk kecil saat mencetak & konfeti saat tutup shift tanpa selisih',
+      'Pengaturan → Efek tampilan: owner mengatur efek HP owner, efek semua HP kasir (Mati / Ringan / Lengkap), efek musiman & getar',
+      'Efek otomatis mati bila HP diatur "Kurangi animasi" dan turun satu tingkat di HP yang lambat'] },
+    { v: '4.0.2', tgl: 'Desember 2026', judul: 'Laporan lebih cepat', isi: [
+      'Laporan terakhir disimpan di HP, jadi langsung tampil saat menu dibuka lalu diperbarui di belakang',
+      'Laporan bulan ini disiapkan saat Beranda dibuka',
+      'Server menyimpan hasil hitungan laporan selama data belum berubah'] },
     { v: '4.0.1', tgl: 'Desember 2026', judul: 'Perbaikan stok opname & bahan baku baru', isi: [
       'Stok opname yang diketik langsung di spreadsheet terbaca, walau kolom Periode berubah jadi tanggal',
       'Stok Awal yang diisi manual di sheet ikut dipakai',
@@ -1972,7 +2149,18 @@
       '<div class="field"><label>Teks penutup</label><input class="input" id="sNPe" maxlength="96" value="' + esc(s.notaPenutup || '') + '" placeholder="Terima kasih sudah mampir!"></div>' +
       '<button class="set-row" id="sNOto" style="margin-bottom:8px"><span><b style="font-weight:600">Cetak nota otomatis</b><br><span class="faint" style="font-size:12.5px">Nota tercetak setiap transaksi disimpan</span></span><span class="toggle' + (s.notaOtomatis !== false ? ' on' : '') + '"></span></button>' +
       '<button class="set-row" id="sNLogo" style="margin-bottom:12px"><span><b style="font-weight:600">Cetak logo di nota</b><br><span class="faint" style="font-size:12.5px">Matikan agar nota lebih pendek</span></span><span class="toggle' + (s.notaLogo !== false ? ' on' : '') + '"></span></button>' +
-      '<p class="faint" style="font-size:12.5px">Daftar karyawan, akun, item, dan kategori kas kecil diubah di sheet Master Karyawan / Pengaturan.</p><button class="btn btn-primary" id="sSave">Simpan</button>');
+      '<div class="section-title"><h2>Efek tampilan</h2></div>' +
+      '<button class="set-row" id="sFxO" style="margin-bottom:8px"><span><b style="font-weight:600">Efek di HP owner</b><br><span class="faint" style="font-size:12.5px">Kartu muncul berurutan, angka menghitung naik, grafik tumbuh</span></span><span class="toggle' + (s.efekOwner !== false ? ' on' : '') + '"></span></button>' +
+      '<div class="field" style="margin-bottom:8px"><label>Efek di HP kasir (berlaku untuk semua HP kasir)</label><div class="seg-pick" id="sFxK">' + [['mati', 'Mati'], ['ringan', 'Ringan'], ['lengkap', 'Lengkap']].map(([v, l]) => '<button data-fxk="' + v + '" class="' + ((s.efekKasir || 'ringan') === v ? 'on' : '') + '">' + l + '</button>').join('') + '</div>' +
+      '<div class="faint" style="font-size:12px;margin-top:6px" id="sFxKInfo"></div></div>' +
+      '<button class="set-row" id="sFxM" style="margin-bottom:8px"><span><b style="font-weight:600">Efek musiman</b><br><span class="faint" style="font-size:12.5px">Salju saat Natal & kembang api Tahun Baru di Beranda owner</span></span><span class="toggle' + (s.efekMusim !== false ? ' on' : '') + '"></span></button>' +
+      '<button class="set-row" id="sFxG" style="margin-bottom:12px"><span><b style="font-weight:600">Getar saat transaksi tersimpan</b><br><span class="faint" style="font-size:12.5px">Getar singkat di HP Android</span></span><span class="toggle' + (s.efekGetar !== false ? ' on' : '') + '"></span></button>' +
+      '<p class="faint" style="font-size:12.5px">Efek otomatis mati bila HP diatur "Kurangi animasi", dan turun satu tingkat di HP yang lambat. Daftar karyawan, akun, item, dan kategori kas kecil diubah di sheet Master Karyawan / Pengaturan.</p><button class="btn btn-primary" id="sSave">Simpan</button>');
+    let fxO = s.efekOwner !== false, fxK = s.efekKasir || 'ringan', fxM = s.efekMusim !== false, fxG = s.efekGetar !== false;
+    const fxInfo = () => { $('#sFxKInfo', m.el).textContent = { mati: 'Tanpa efek.', ringan: 'Tombol tertekan, +1 melayang, keranjang memantul, kembalian berganti halus, centang saat tersimpan, kilat kamera presensi.', lengkap: 'Ringan + struk kecil saat mencetak + konfeti saat tutup shift tanpa selisih.' }[fxK]; };
+    fxInfo();
+    $('#sFxK', m.el).onclick = (e) => { const b = e.target.closest('[data-fxk]'); if (!b) return; fxK = b.dataset.fxk; $$('#sFxK button', m.el).forEach((x) => x.classList.toggle('on', x === b)); fxInfo(); };
+    [['sFxO', () => (fxO = !fxO)], ['sFxM', () => (fxM = !fxM)], ['sFxG', () => (fxG = !fxG)]].forEach(([id, f]) => { $('#' + id, m.el).onclick = (e) => { $('.toggle', e.currentTarget).classList.toggle('on', f()); }; });
     let foto = s.fotoWajib, nOto = s.notaOtomatis !== false, nLogo = s.notaLogo !== false;
     $('#sNOto', m.el).onclick = (e) => { nOto = !nOto; $('.toggle', e.currentTarget).classList.toggle('on', nOto); };
     $('#sNLogo', m.el).onclick = (e) => { nLogo = !nLogo; $('.toggle', e.currentTarget).classList.toggle('on', nLogo); };
@@ -1982,8 +2170,9 @@
       busy(e.currentTarget, true);
       try {
         const r = await api('saveSettings', { modalLaci: +digits($('#sModal', m.el).value), saldoKasKecil: +digits($('#sKK', m.el).value), jatahMaks: +digits($('#sJatah', m.el).value), targetHpp: +digits($('#sHpp', m.el).value), emailBackup: $('#sEmail', m.el).value.trim(), fotoWajib: foto,
-          notaTagline: $('#sNTag', m.el).value.trim(), notaAlamat: $('#sNAl', m.el).value.trim(), notaKontak: $('#sNKo', m.el).value.trim(), notaPenutup: $('#sNPe', m.el).value.trim(), notaOtomatis: nOto, notaLogo: nLogo });
-        S.master.settings = r.settings; LS.set('master', S.master); toast('Pengaturan tersimpan', 'ok'); m.close(); viewMore();
+          notaTagline: $('#sNTag', m.el).value.trim(), notaAlamat: $('#sNAl', m.el).value.trim(), notaKontak: $('#sNKo', m.el).value.trim(), notaPenutup: $('#sNPe', m.el).value.trim(), notaOtomatis: nOto, notaLogo: nLogo,
+          efekOwner: fxO, efekKasir: fxK, efekMusim: fxM, efekGetar: fxG });
+        S.master.settings = r.settings; LS.set('master', S.master); fxApply(); toast('Pengaturan tersimpan', 'ok'); m.close(); viewMore();
       } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
     };
   }
@@ -2152,6 +2341,7 @@
   async function doPrint(n) {
     if (!window.KasPrinter) throw new Error('Modul printer belum termuat. Tutup lalu buka lagi aplikasinya.');
     await KasPrinter.printNota(n, notaSet());
+    fxStruk(n);
   }
   async function autoPrint(n) {
     try { await doPrint(n); }
