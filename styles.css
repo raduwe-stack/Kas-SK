@@ -775,3 +775,51 @@ button.prs-chip.go { border: 0; background: var(--lime); color: var(--forest); f
 .bl-opt { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 8px 12px; font-size: 13px; font-weight: 700; min-height: 38px; color: var(--ink-2); }
 .bl-opt.on { background: var(--forest); color: var(--cream); border-color: var(--forest); }
 .bl-opt.skip.on { background: #9aa39f; border-color: #9aa39f; }
+
+/* ---------- v4.3 daftar panjang, baris lipat, kopi, refresh ---------- */
+.sheet .grab { position: relative; touch-action: none; }
+.sheet .grab::after { content: ''; position: absolute; left: -120px; right: -120px; top: -14px; bottom: -14px; }
+.ld-top { position: sticky; top: -10px; z-index: 4; background: var(--bg); margin: 0 -18px 10px; padding: 10px 18px 8px; box-shadow: 0 8px 10px -10px rgba(6,65,61,.35); }
+.ld-top.hal { top: 0; padding-top: calc(8px + env(safe-area-inset-top, 0px)); }
+.ld-top select.input.sm { padding: 0 8px; }
+.ld-bot { position: sticky; bottom: calc(-22px - var(--safe-b)); z-index: 4; background: var(--bg); margin: 12px -18px calc(-22px - var(--safe-b)); padding: 10px 18px calc(14px + var(--safe-b)); box-shadow: 0 -8px 10px -10px rgba(6,65,61,.35); }
+.ld-bot .btn { margin: 0; }
+.lp { border-bottom: 1px solid var(--line); }
+.lp:last-child { border-bottom: 0; }
+.lp-h { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 8px 2px; text-align: left; }
+.lp-c { flex: none; width: 14px; font-size: 20px; line-height: 1; color: var(--ink-3); transition: transform .15s; }
+.lp.on .lp-c { transform: rotate(90deg); }
+.lp-t { flex: 1; min-width: 0; }
+.lp-t b { font-size: 14.5px; }
+.lp-t small { display: block; font-size: 12px; color: var(--ink-3); }
+.lp-r { text-align: right; font-weight: 700; font-size: 14px; }
+.lp-r small { display: block; font-size: 12px; font-weight: 600; }
+.lp-b:not(:empty) { padding-bottom: 10px; }
+.nt { border-bottom: 1px solid var(--line); }
+.nt:last-child { border-bottom: 0; }
+.nt > .tx { border-bottom: 0; }
+.nt-b { display: none; padding: 0 0 8px 14px; }
+.nt.on .nt-b { display: block; }
+.nt.on > .tx .t { white-space: normal; }
+.sb-n { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.hps { flex: none; width: 40px; height: 40px; border-radius: 12px; font-size: 16px; opacity: .75; }
+#keAtas { position: fixed; right: 16px; bottom: calc(var(--nav-h) + var(--safe-b) + 16px); z-index: 24; width: 46px; height: 46px; border-radius: 50%; background: var(--forest); color: var(--lime); font-size: 22px; font-weight: 800; box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none; transition: opacity .2s; }
+#keAtas.on { opacity: 1; pointer-events: auto; }
+#keAtas.di-sheet { z-index: 49; bottom: calc(92px + var(--safe-b)); }
+body.printing #keAtas { display: none; }
+.icon-btn.putar svg { animation: spin .9s linear infinite; }
+#kopi { position: relative; width: 40px; height: 36px; margin: -8px 0 -8px 4px; vertical-align: middle; color: var(--forest); }
+#kopi svg { width: 27px; height: 27px; display: block; margin: 6px auto 0; }
+#kopi i { position: absolute; top: 3px; left: 12px; width: 2.5px; height: 8px; border-radius: 3px; background: var(--ink-3); opacity: .55; }
+#kopi i:nth-of-type(2) { left: 17px; } #kopi i:nth-of-type(3) { left: 22px; }
+body.fx1 #kopi i { animation: uap 1.9s ease-out infinite; }
+body.fx1 #kopi i:nth-of-type(2) { animation-delay: .6s; } body.fx1 #kopi i:nth-of-type(3) { animation-delay: 1.15s; }
+@keyframes uap { from { transform: translateY(5px); opacity: 0; } 40% { opacity: .75; } to { transform: translateY(-9px); opacity: 0; } }
+#kopiInfo { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 18px 0; padding: 12px 14px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 14px; }
+#kopiInfo .ki { font-size: 20px; } #kopiInfo .kt { flex: 1; min-width: 0; }
+#kopiInfo small { display: block; font-size: 12.5px; color: var(--ink-3); }
+#kopiInfo .link { min-height: 40px; padding: 0 4px; }
+#kopiInfo .kd { flex-basis: 100%; display: flex; gap: 5px; justify-content: center; }
+#kopiInfo .kd i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); } #kopiInfo .kd i.on { background: var(--forest); }
+.fx-masuk { animation: fxMasuk .28s ease-out; }
+@keyframes fxMasuk { from { transform: translateY(-8px); opacity: 0; } }

@@ -37,30 +37,36 @@
   Buf.prototype.feed = function (n) { return this.raw([0x1b, 0x64, n]); };
   Buf.prototype.image = function (img) { // GS v 0 raster
     if (!img) return this;
-    this.raw([0x1d, 0x76, 0x30, 0x00, img.wb & 0xff, img.wb >> 8, img.h & 0xff, img.h >> 8]);
-    for (let i = 0; i < img.data.length; i++) this.a.push(img.data[i]);
+    // dikirim per potongan 24 baris: gambar besar sekaligus membuat sebagian printer tersendat (logo jadi gepeng)
+    for (let y = 0; y < img.h; y += 24) {
+      const h = Math.min(24, img.h - y);
+      this.raw([0x1d, 0x76, 0x30, 0x00, img.wb & 0xff, img.wb >> 8, h & 0xff, h >> 8]);
+      for (let i = y * img.wb; i < (y + h) * img.wb; i++) this.a.push(img.data[i]);
+    }
     return this;
   };
   Buf.prototype.bytes = function () { return new Uint8Array(this.a); };
 
-  /* ---------- logo → raster hitam-putih (dithering) ---------- */
+  /* ---------- logo → raster hitam-putih ----------
+     Hanya garis gelap yang dicetak (tanpa titik-titik untuk warna krem) + satu garis lingkaran di tepi.
+     Tinggi bisa dinaikkan (setelan printer) bila hasil cetak printer tertentu gepeng. */
   let logoCache = null;
-  function loadLogo(src, size) {
-    if (logoCache) return Promise.resolve(logoCache);
+  function loadLogo(src, w) {
+    const h = Math.round(w * (cfg().logo || 100) / 100);
+    if (logoCache && logoCache.h === h) return Promise.resolve(logoCache);
     return new Promise((res) => {
       const im = new Image();
       im.onload = () => {
         try {
-          const w = size, h = size, cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-          const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h); cx.drawImage(im, 0, 0, w, h);
-          const px = cx.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
-          for (let i = 0; i < w * h; i++) g[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
-          const wb = Math.ceil(w / 8), data = new Uint8Array(wb * h);
-          for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { // Floyd–Steinberg
-            const i = y * w + x, o = g[i], n = o < 128 ? 0 : 255, e = o - n; g[i] = n;
-            if (x + 1 < w) g[i + 1] += e * 7 / 16;
-            if (y + 1 < h) { if (x > 0) g[i + w - 1] += e * 3 / 16; g[i + w] += e * 5 / 16; if (x + 1 < w) g[i + w + 1] += e / 16; }
-            if (n === 0) data[y * wb + (x >> 3)] |= 0x80 >> (x & 7);
+          const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+          const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h);
+          cx.imageSmoothingQuality = 'high'; cx.drawImage(im, 0, 0, w, h);
+          const px = cx.getImageData(0, 0, w, h).data, wb = Math.ceil(w / 8), data = new Uint8Array(wb * h);
+          const rx = w / 2 - 1, ry = h / 2 - 1, tebal = 2.2 / Math.min(rx, ry);
+          for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            const i = (y * w + x) * 4, lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+            const j = Math.sqrt(Math.pow((x + 0.5 - w / 2) / rx, 2) + Math.pow((y + 0.5 - h / 2) / ry, 2));
+            if (lum < 150 || (j <= 1 && j > 1 - tebal)) data[y * wb + (x >> 3)] |= 0x80 >> (x & 7);
           }
           logoCache = { wb, h, data };
         } catch (e) { logoCache = null; }
@@ -90,7 +96,7 @@
     const items = n.items || [], total = items.reduce((a, x) => a + x.qty * x.harga, 0), qty = items.reduce((a, x) => a + x.qty, 0);
     const line = '-'.repeat(COLS);
     b.align(1);
-    if (s.logo !== false) { const img = await loadLogo(s.logoSrc || 'icons/logo.png', 160); if (img) b.image(img).ln(''); }
+    if (s.logo !== false) { const img = await loadLogo(s.logoSrc || 'icons/logo.png', 168); if (img) b.image(img).ln(''); }
     b.bold(true).ln(ascii(s.nama || 'SETIA KAWAN').toUpperCase().slice(0, COLS)).bold(false);
     if (s.tagline) b.ln(ascii(s.tagline).slice(0, COLS));
     if (s.alamat) wrap(s.alamat).forEach((x) => b.ln(x));
@@ -207,18 +213,21 @@
   }
   async function printNota(n, s) { return printBytes(await buildNota(n, s)); }
   async function testPrint(s) {
-    const b = new Buf().init().align(1).bold(true).ln('TES PRINTER').bold(false).ln(ascii(s && s.nama || '')).ln('-'.repeat(COLS)).align(0)
-      .ln(lr('Kiri', 'Kanan')).ln('12345678901234567890123456789012').align(1).ln('Kalau baris angka di atas pas').ln('1 baris, ukuran kertas sudah benar').feed(4);
+    const b = new Buf().init().align(1);
+    if (!s || s.logo !== false) { const img = await loadLogo((s && s.logoSrc) || 'icons/logo.png', 168); if (img) b.image(img).ln(''); }
+    b.bold(true).ln('TES PRINTER').bold(false).ln(ascii(s && s.nama || '')).ln('-'.repeat(COLS)).align(0)
+      .ln(lr('Kiri', 'Kanan')).ln('12345678901234567890123456789012').align(1).ln('Kalau baris angka di atas pas').ln('1 baris, ukuran kertas benar').feed(4);
     return printBytes(b.bytes());
   }
 
   const subs = [];
   function emit() { subs.forEach((f) => { try { f(status()); } catch (e) { /* */ } }); }
-  function status() { const c = cfg(); return { cara: c.cara || 'bluetooth', nama: c.nama || '', tersambung: !!st.ch, supported: supported() }; }
+  function status() { const c = cfg(); return { cara: c.cara || 'bluetooth', nama: c.nama || '', tersambung: !!st.ch, supported: supported(), logo: c.logo || 100 }; }
 
   window.KasPrinter = {
     connect, reconnect, printNota, testPrint, buildNota, status, notaNo,
     setCara: (c) => { saveCfg({ cara: c === 'rawbt' ? 'rawbt' : 'bluetooth' }); emit(); },
+    setLogo: (n) => { saveCfg({ logo: n }); logoCache = null; },
     forget: () => { try { if (st.device && st.device.gatt.connected) st.device.gatt.disconnect(); } catch (e) { /* */ } st.device = null; st.ch = null; saveCfg({ nama: '', id: '' }); emit(); },
     onChange: (f) => subs.push(f)
   };
