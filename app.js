@@ -1497,7 +1497,7 @@
     body.addEventListener('click', async (e) => {
       const m = e.target.closest('[data-dm]'), p = e.target.closest('[data-dp]');
       if (m || p) { const k = (m || p).dataset[m ? 'dm' : 'dp'], inp = $('[data-dn="' + k + '"]', body); inp.value = Math.max(0, (Number(inp.value) || 0) + (m ? -1 : 1)) || ''; calc(); return; }
-      const qb = e.target.closest('[data-q]');
+      const qb = e.target.closest('#tQc [data-q]');   // bukan #tutupBody (yang juga punya data-q)
       if (qb) { qmode = body.dataset.q = qb.dataset.q; $$('#tQc button', body).forEach((x) => x.classList.toggle('on', x === qb)); qb.closest('.card').classList.remove('perlu'); const qm0 = $('.qc-msg', body); if (qm0) qm0.remove(); $('#tPerlu').classList.add('hidden'); $('#tQbox').classList.toggle('hidden', qmode !== 'beda'); if (qmode === 'beda') setTimeout(() => $('#tQm').focus(), 50); calc(); return; }
       if (e.target.closest('#tSave')) {
         if (!qmode) {   // v4.5: tanda merah di kotak Cek QRIS & pesan di atas tombol (toast saja mudah terlewat)
