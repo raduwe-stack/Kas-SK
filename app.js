@@ -73,6 +73,15 @@
     $('#toasts').appendChild(t);
     setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 260); }, ms);
   }
+  /* v4.5: toast dengan tombol (mis. "Ganti ke Cash" setelah simpan) */
+  function toastAksi(msg, label, fn, ms = 10000) {
+    const t = document.createElement('div'); t.className = 'toast ok aksi';
+    t.innerHTML = '<b>✓</b><span>' + esc(msg) + '</span><button type="button">' + esc(label) + '</button>';
+    let habis = false; const tutup = () => { if (habis) return; habis = true; t.classList.add('out'); setTimeout(() => t.remove(), 260); };
+    t.querySelector('button').onclick = () => { tutup(); fn(); };
+    $('#toasts').appendChild(t); setTimeout(tutup, ms);
+    return t;
+  }
   /* ---------------- Tombol kembali HP ----------------
      Setiap jendela/fitur yang terbuka = satu entri riwayat browser, jadi satu tekan tombol kembali menutup satu lapisan:
      dialog → jendela → (tab lain → tab utama) → "tekan sekali lagi untuk keluar". */
@@ -281,7 +290,7 @@
      Setiap ada perubahan data dari HP ini, simpanan halaman yang terkait dibuang; halaman lain ditandai "basi":
      tetap tampil seketika, tetapi tombol simpannya terkunci sampai data terbaru masuk. */
   const AKSI_BACA = { bootstrap: 1, list: 1, report: 1, shifts: 1, stokBahan: 1, stock: 1, purchases: 1, presensiList: 1, presensiFoto: 1, presensiRekap: 1,
-    asetList: 1, kasirUsers: 1, cekNamaBahan: 1, infoBahan: 1, kasirToday: 1, rekap: 1, ping: 1, akunDetail: 1, racikan: 1 };
+    asetList: 1, kasirUsers: 1, cekNamaBahan: 1, infoBahan: 1, kasirToday: 1, rekap: 1, ping: 1, akunDetail: 1, racikan: 1, namaLama: 1 };
   const swrMem = {};
   function swrClear() { for (const k in swrMem) delete swrMem[k]; LS.del('swr'); }
   const TERKAIT = { presensiVerify: ['presensiList', 'presensiRekap'], confirmDeposit: ['shifts'], openShift: ['shifts'], closeShift: ['shifts'], saveKasirUser: ['kasirUsers'], deleteKasirUser: ['kasirUsers'],
@@ -336,7 +345,53 @@
     if (!AKSI_BACA[action]) { swrBasi(action); S.mut = (S.mut || 0) + 1; }
     return j;
   }
-  const QUEUEABLE = { addSale: 1, addPettyCash: 1, addStaffMeal: 1, addTransaction: 1 };
+  const QUEUEABLE = { addSale: 1, addPettyCash: 1, addStaffMeal: 1, addTransaction: 1, gantiMetode: 1 };
+  /* v4.5: transaksi yang ditolak server tidak dibuang diam-diam: disimpan di HP sampai kasir mengirim ulang atau menghapusnya */
+  const getTolak = () => LS.get('ditolak', []);
+  function tolak(it, msg) {
+    const l = getTolak(); l.push(Object.assign({}, it, { error: msg, waktu: Date.now() })); LS.set('ditolak', l.slice(-30));
+    toast('Transaksi ditolak server: ' + msg, 'err', 6000); drawTolak();
+  }
+  const fmtJam = (t) => { const d = new Date(t); return ('0' + d.getHours()).slice(-2) + '.' + ('0' + d.getMinutes()).slice(-2); };
+  function drawTolak() {
+    const host = $('#kTolak'); if (!host) return;
+    const l = getTolak();
+    host.innerHTML = l.map((x, i) => '<div class="alert red" style="margin-bottom:10px;display:block"><b>⚠️ ' + (x.action === 'addSale' ? 'Penjualan' : x.action === 'gantiMetode' ? 'Ganti metode' : 'Transaksi') + ' belum tersimpan di server</b>' +
+      '<div style="font-size:12.5px;margin:4px 0 8px">' + (x.meta ? rp(x.meta.total) + ' (' + esc(x.meta.metode) + ') · ' : '') + esc(fmtJam(x.waktu)) + ' — ' + esc(x.error) + '</div>' +
+      '<div style="display:flex;gap:8px"><button class="btn btn-sm btn-primary" data-tl="ulang" data-i="' + i + '" style="width:auto;padding:0 14px">Kirim ulang</button><button class="btn btn-sm btn-ghost" data-tl="hapus" data-i="' + i + '" style="width:auto;padding:0 14px">Hapus</button></div></div>').join('');
+    host.onclick = async (e) => {
+      const b = e.target.closest('[data-tl]'); if (!b) return;
+      const L = getTolak(), x = L[+b.dataset.i]; if (!x) return;
+      if (b.dataset.tl === 'hapus' && !await confirmBox('Hapus dari HP?', 'Transaksi ini tidak akan tercatat. Pastikan memang tidak jadi atau sudah dicatat ulang.', 'Hapus', true)) return;
+      L.splice(+b.dataset.i, 1); LS.set('ditolak', L);
+      if (b.dataset.tl === 'ulang') { const y = Object.assign({}, x); delete y.error; delete y.waktu; enqueue(y); flush().then(refreshView); }
+      drawTolak(); isiPending();
+    };
+  }
+  /* penjualan yang belum terkirim ikut terhitung di "Penjualan shift ini" */
+  function pendingJual() {
+    const o = { cash: 0, qris: 0, qty: 0, n: 0 };
+    getQueue().forEach((q) => { if (q.action !== 'addSale' || !q.meta) return; o.n++; o.qty += q.meta.qty || 0; if (q.meta.metode === 'QRIS') o.qris += q.meta.total; else o.cash += q.meta.total; });
+    return o;
+  }
+  function isiPending() {
+    const t = $('#kTotal'); if (!t || !S.kt) return;
+    const r = S.kt, p = pendingJual();
+    t.textContent = rp(r.cash + r.qris + p.cash + p.qris);
+    $('#kSplit').textContent = 'Cash ' + rp(r.cash + p.cash) + ' · QRIS ' + rp(r.qris + p.qris) + ' · ' + (r.qty + p.qty) + ' item' + (p.n ? ' · ' + p.n + ' sedang dikirim' : '');
+  }
+  /* v4.5: ganti metode bayar (QRIS ↔ Cash) tanpa menghapus transaksi */
+  async function gantiBayar(id, ke) {
+    const q = getQueue(), it = q.find((x) => x.action === 'addSale' && x.data.id === id);
+    if (it && !(flushing && q[0] === it)) {   // belum terkirim: cukup ubah di HP
+      it.data.metode = ke; if (it.meta) it.meta.metode = ke; LS.set('queue', q);
+      toast('Metode diganti ke ' + ke, 'ok'); isiPending(); return true;
+    }
+    if (it) { enqueue({ action: 'gantiMetode', data: { id, metode: ke } }); toast('Metode diganti ke ' + ke + ' (dikirim setelah penjualannya terkirim)', 'ok', 3500); return true; }
+    const r = await submit('gantiMetode', { id, metode: ke });
+    toast(r.queued ? 'Tidak ada sinyal. Ganti metode dikirim otomatis nanti.' : 'Metode diganti ke ' + ke + (r.fee ? ' · potongan QRIS ' + rp(r.fee) : ''), r.queued ? 'warn' : 'ok', 3500);
+    loadKasir(); return true;
+  }
   const getQueue = () => LS.get('queue', []);
   function enqueue(item) { const q = getQueue(); q.push(item); LS.set('queue', q); updateBadge(); }
   let flushing = false;
@@ -347,7 +402,7 @@
       while (getQueue().length) {
         const it = getQueue()[0];
         try { await api(it.action, it.data); }
-        catch (e) { if (e.network || e.auth) break; toast('Transaksi tertunda ditolak server: ' + e.message, 'err', 5000); }
+        catch (e) { if (e.network || e.auth) break; tolak(it, e.message); }
         const q = getQueue(); q.shift(); LS.set('queue', q); sent++;
       }
     } finally {
@@ -1056,7 +1111,7 @@
     $('#kOpn').onclick = () => {
       const m = openSheet('<h3>Stok opname & aset</h3><p class="faint" style="font-size:12.5px;margin-top:-6px">Isi hasil hitung fisik. Stok awal & daftar aset diatur owner.</p>' +
         '<button class="set-row" data-o="bahan"><span><b style="font-weight:600">📦 Stok opname bahan baku</b><br><span class="faint" style="font-size:12.5px">Per kategori: kopi, susu, sirup, kemasan…</span></span><span class="rk-chev">›</span></button>' +
-        '<button class="set-row" data-o="aset"><span><b style="font-weight:600">🪑 Hitung aset</b><br><span class="faint" style="font-size:12.5px">Kursi, meja, alat: baik / rusak / hilang</span></span><span class="rk-chev">›</span></button>');
+        '<button class="set-row" data-o="aset"><span><b style="font-weight:600">🪑 Hitung aset</b><br><span class="faint" style="font-size:12.5px">Kursi, alat, ATK & perlengkapan habis pakai</span></span><span class="rk-chev">›</span></button>');
       m.el.onclick = (e) => { const b = e.target.closest('[data-o]'); if (!b) return; m.close(); setTimeout(() => (b.dataset.o === 'bahan' ? openStock() : openAset('hitung')), 240); };
     };
     if (needPresensi()) setTimeout(openPresensiCam, 50);
@@ -1121,13 +1176,14 @@
   };
   async function loadKasir() {
     const isi = (r, segar) => {
-      const t = $('#kTotal'); if (t) { t.textContent = rp(r.cash + r.qris); $('#kSplit').textContent = 'Cash ' + rp(r.cash) + ' · QRIS ' + rp(r.qris) + ' · ' + r.qty + ' item'; }
+      const t = $('#kTotal'); if (t) isiPending();
       const kk = $('#kkSaldo'); if (kk) kk.textContent = rp(r.saldoKasKecil);
       if ($('#kkList')) drawPettyList();
       if ($('#jList')) drawJatahList();
       if ($('#tutupBody')) drawTutup(segar);
     };
     if (ktSah()) isi(S.kt, false); else S.kt = null;
+    drawTolak();
     try {
       const r = await api('kasirToday'); S.kt = r; LS.set('kt', r);
       if (!r.shift && S.master.shift) { S.master.shift = null; await reloadMaster(); return renderKasir(); }
@@ -1145,14 +1201,19 @@
       posHTML('k', false) + '</div><div class="cart hidden" id="cart" style="bottom:calc(var(--nav-h) + var(--safe-b) + 6px)"></div>';
     $('#kToday').onclick = showSalesToday;
     $('#kToday').insertAdjacentHTML('beforebegin', printerChip()); bindChip();
+    $('#kToday').insertAdjacentHTML('beforebegin', '<div id="kTolak"></div>'); drawTolak();
     mountPOS($('#kView'), { cart: S.cart, cartHost: $('#cart'), prefix: 'k', mode: 'sale', onSave: async (items, total, _d, ex) => {
-      const id = newId(), metode = S.metode;
-      const r = await submit('addSale', { id, items, metode, pemesan: ex.pemesan, meja: ex.meja });
-      if (r.queued) toast('Tidak ada sinyal. Disimpan di HP & dikirim otomatis nanti.', 'warn', 4000);
-      else toast('Tersimpan ' + rp(total) + ' (' + metode + ')', 'ok');
-      fxSaved(r.queued ? 'Tersimpan di HP' : 'Tersimpan');
+      // v4.5 simpan instan: disimpan di HP dulu, layar langsung siap; dikirim ke server di belakang layar
+      const id = newId(), metode = S.metode, qty = items.reduce((a, x) => a + x.qty, 0);
+      enqueue({ action: 'addSale', data: { id, items, metode, pemesan: ex.pemesan, meja: ex.meja }, meta: { total, metode, qty } });
+      const lain = metode === 'QRIS' ? 'Cash' : 'QRIS', teks = 'Tersimpan ' + rp(total) + ' (' + metode + ')';
+      if (!navigator.onLine) toast('Tidak ada sinyal. Disimpan di HP & dikirim otomatis nanti.', 'warn', 4000);
+      else if (S.master.fitur45) toastAksi(teks, 'Ganti ke ' + lain, () => gantiBayar(id, lain).catch((e) => toast(e.message, 'err', 4500)));
+      else toast(teks, 'ok');
+      fxSaved('Tersimpan');
       if (S.master.settings.notaOtomatis !== false) autoPrint({ id, waktu: new Date(), kasir: S.name, items: ex.priced, metode, tunai: ex.tunai, pemesan: ex.pemesan, meja: ex.meja });
-      loadKasir();
+      isiPending();
+      setTimeout(() => flush(true), 0);
     } });
     loadKasir();
   }
@@ -1163,10 +1224,18 @@
     const m = openSheet('<h3>' + esc(r.jenis) + '</h3><div class="num ' + (r.masuk ? 'up' : 'down') + '" style="font-size:28px;font-weight:800;margin-bottom:10px">' + (r.masuk ? rp(r.masuk) : r.keluar ? '−' + rp(r.keluar) : 'Rp 0') + '</div>' +
       L('Nama', r.nama + (r.jumlah > 1 ? ' ×' + num(r.jumlah) : '')) + L('Metode', r.metode) + L('Jam', r.jam) + L('Keterangan', r.ket) +
       (r.jenis === 'Penjualan' ? '<button class="btn btn-ghost" id="cxPrint" style="margin-top:14px">🖨️ Cetak ulang nota</button>' : '') +
+      (r.jenis === 'Penjualan' && !opt.readOnly && S.master.shift && S.master.fitur45 ? '<button class="btn btn-ghost" id="cxMet" style="margin-top:10px">🔁 Ganti metode bayar ke ' + (r.metode === 'QRIS' ? 'Cash' : 'QRIS') + '</button><p class="faint" style="font-size:12px;text-align:center;margin:6px 0 0">Untuk pembeli yang berganti cara bayar. Semua item pesanan ikut berganti; tercatat di keterangan, bukan pembatalan.</p>' : '') +
       L('Kasir', r.oleh ? kasirOf(r) : '') +
       (opt.readOnly ? '<p class="faint" style="font-size:12.5px;text-align:center;margin-top:14px">Transaksi shift sebelumnya hanya bisa dilihat. Pembatalan hubungi owner.</p>' : S.master.shift ? '<div class="field" style="margin-top:16px"><label>Alasan pembatalan (wajib)</label><input class="input" id="cxWhy" maxlength="200" placeholder="Contoh: salah pilih menu"></div><button class="btn btn-danger" id="cxGo">Batalkan transaksi ini</button>' +
         '<p class="faint" style="font-size:12.5px;text-align:center;margin-top:8px">Pembatalan tercatat beserta alasannya dan bisa dilihat owner.</p>' : '<p class="faint" style="font-size:12.5px;text-align:center">Shift sudah ditutup. Pembatalan hanya bisa dilakukan owner.</p>'));
     const rp1 = $('#cxPrint', m.el); if (rp1) rp1.onclick = (e) => reprint(opt.list || (S.kt && S.kt.sales) || [r], r, e.currentTarget);
+    const gm = $('#cxMet', m.el); if (gm) gm.onclick = async (e) => {
+      const ke = r.metode === 'QRIS' ? 'Cash' : 'QRIS', psn = (opt.list || (S.kt && S.kt.sales) || [r]).filter((x) => baseId(x.id) === baseId(r.id)), tot = psn.reduce((a, x) => a + x.masuk, 0) || r.masuk;
+      if (!await confirmBox('Ganti ke ' + ke + '?', 'Pesanan ' + rp(tot) + ' dicatat sebagai ' + ke + '.' + (ke === 'Cash' ? ' Uangnya masuk laci.' : ' Uangnya tidak masuk laci.'), 'Ya, ganti')) return;
+      busy(e.currentTarget, true, 'Mengganti…');
+      try { await gantiBayar(r.id, ke); $$('.sheet,.backdrop').forEach((x) => x.remove()); document.body.style.overflow = ''; }
+      catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
+    };
     const go = $('#cxGo', m.el); if (!go) return;
     go.onclick = async (e) => {
       const why = $('#cxWhy', m.el).value.trim();
@@ -1443,7 +1512,7 @@
   function drawTutup(segar) {
     const r = S.kt, set = S.master.settings, P = S.master.pecahan || [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100];
     const cnt = LS.get('denom', {});
-    const pend = getQueue().length;
+    const pend = getQueue().length + getTolak().length;
     let body = $('#tutupBody'); if (!body) return;
     const modal0 = (r.shift && r.shift.modal != null) ? r.shift.modal : set.modalLaci;
     const sig = JSON.stringify([r.cash, r.qris, r.qty, modal0, pend]);
@@ -1456,7 +1525,8 @@
       const baru = body.cloneNode(false); body.replaceWith(baru); body = baru;
     }
     body.dataset.sig = sig; body.dataset.q = qmode;
-    body.innerHTML = (pend ? '<div class="alert red">⚠️ Ada ' + pend + ' transaksi belum terkirim. Tekan tombol sinkron di atas sebelum menutup shift.</div>' : '') +
+    body.innerHTML = (getTolak().length ? '<div class="alert red">⚠️ Ada ' + getTolak().length + ' transaksi ditolak server. Buka tab Jual untuk kirim ulang atau hapus, lalu tutup shift.</div>' : '') +
+      (getQueue().length ? '<div class="alert red">⚠️ Ada ' + getQueue().length + ' transaksi belum terkirim. Tekan tombol sinkron di atas sebelum menutup shift.</div>' : '') +
       '<div class="section-title" style="margin-top:0"><h2>Ringkasan penjualan shift</h2><span class="faint" style="font-size:12px">' + esc(dayLabel(bizToday())) + '</span></div>' +
       '<div class="card"><div style="display:flex;justify-content:space-between"><span class="muted">💵 Penjualan Cash</span><b class="num">' + rp(r.cash) + '</b></div>' +
       '<div style="display:flex;justify-content:space-between;margin-top:6px"><span class="muted">📱 Penjualan QRIS</span><b class="num">' + rp(r.qris) + '</b></div>' +
@@ -1858,7 +1928,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     const recent = rows.filter((x) => x.tanggal >= r.from && x.tanggal <= r.to).sort(sortTx).slice(0, 6);
     $('#homeBody').innerHTML =
       ((S.master.presensiMenunggu || 0) ? '<button class="alert" id="goPrs">📷 <span style="flex:1"><b>' + S.master.presensiMenunggu + ' presensi</b> menunggu verifikasi</span><span class="link">Lihat ›</span></button>' : '') +
-      (S.master.asetMasalah ? '<button class="alert" id="goAset">🪑 <span style="flex:1"><b>Aset bermasalah:</b> ' + [S.master.asetMasalah.rusak ? S.master.asetMasalah.rusak + ' rusak' : '', S.master.asetMasalah.hilang ? S.master.asetMasalah.hilang + ' hilang' : ''].filter(Boolean).join(' · ') + '</span><span class="link">Lihat ›</span></button>' : '') +
+      (S.master.asetMasalah ? '<button class="alert" id="goAset">🪑 <span style="flex:1"><b>Aset & inventaris:</b> ' + asetMasalahTeks(S.master.asetMasalah) + '</span><span class="link">Lihat ›</span></button>' : '') +
       (pend ? '<button class="alert" id="goShift">💰 <span style="flex:1"><b>' + pend + ' setoran</b> menunggu kamu terima</span><span class="link">Lihat ›</span></button>' : '') +
       (shiftNow ? '<button class="alert green" id="goShift2">🟢 <span style="flex:1">Shift sedang buka sejak ' + esc((shiftNow.dibuka || '').slice(11)) + ' oleh ' + esc(shiftNow.kasir) + '</span><span class="rk-chev">›</span></button>' : '') +
       (shiftNow && shiftNow.modal != null && shiftNow.modal !== S.master.settings.modalLaci ? '<div class="alert red">⚠️ <span>Modal awal shift ' + rp(shiftNow.modal) + ' (' + (shiftNow.modal < S.master.settings.modalLaci ? 'kurang ' : 'lebih ') + rp(Math.abs(shiftNow.modal - S.master.settings.modalLaci)) + ')' + (shiftNow.catatan ? ': ' + esc(shiftNow.catatan.replace(/^Modal awal \d+: /, '')) : '') + '</span></div>' : '') +
@@ -2018,6 +2088,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       '<div class="field"><label>Kategori (cost center)</label><select class="input" id="fCC"><option value="">— pilih —</option>' + ccs.map((c) => '<option' + (edit && edit.cc === c.nama ? ' selected' : '') + '>' + esc(c.nama) + '</option>').join('') + (edit && edit.cc && !ccs.some((c) => c.nama === edit.cc) ? '<option selected>' + esc(edit.cc) + '</option>' : '') + '</select><div class="err-msg hidden" id="eCC"></div></div>' +
       '<div class="row2"><div class="field"><label>Jumlah</label><input class="input" id="fJml" inputmode="decimal" value="' + esc(edit ? edit.jumlah || 1 : 1) + '"></div><div class="field"><label>Satuan</label><input class="input" id="fSat" value="' + esc(edit ? edit.satuan : '') + '" placeholder="Pcs, Gram, Lot"></div></div>' +
       '<div class="km hidden" id="fKm"></div><div class="err-msg hidden" id="eJml" style="margin:-8px 2px 10px"></div>' +
+      (isOut && !edit && S.master.fitur45 ? '<label class="resep-chk" id="fAsetBox"><input type="checkbox" id="fAset"><span><b>Masukkan ke Aset & inventaris</b><br><span class="faint">Barang ikut terdaftar & dihitung saat opname aset (mis. kursi, kertas printer, tisu). Belanja tetap dihitung sebagai pengeluaran.</span></span></label>' : '') +
       (isOut && !edit ? '<label class="resep-chk hidden" id="fResepBox"><input type="checkbox" id="fResep"><span><b>Jadikan bahan resep</b><br><span class="faint">Masuk stok bahan baku & bisa dipilih di resep. Isi jumlah dalam satuan resep (gram / ml / pcs). Biarkan kosong untuk bahan pendukung seperti es batu atau galon.</span></span></label>' : '') +
       '<div class="field"><label>Metode</label><div class="pay" id="fMet" style="grid-template-columns:repeat(3,1fr)">' + ['Cash', 'QRIS', 'Transfer'].map((x) => '<button data-m="' + x + '" class="' + (x === met ? 'on' : '') + '">' + x + '</button>').join('') + '</div></div>' +
       '<div class="row2"><div class="field"><label>Tanggal</label><input type="date" class="input" id="fTgl" value="' + esc(edit ? edit.tanggal : bizToday()) + '"></div><div class="field"><label>' + (isOut ? 'Dibayar dari akun' : 'Masuk ke akun') + '</label><select class="input" id="fAkun">' + akun.map((a) => '<option' + (defAkun === a ? ' selected' : '') + '>' + esc(a) + '</option>').join('') + '</select></div></div>' +
@@ -2061,6 +2132,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       setTimeout(resepBox, 0);
       const b = isOut ? bahanBy[$('#fNama', el).value.trim().toLowerCase()] : null, sat = $('#fSat', el);
       if (km) km.bahan(b, !edit || $('#fNama', el).value.trim().toLowerCase() !== String(edit.nama).trim().toLowerCase());
+      const ab = $('#fAsetBox', el); if (ab) { ab.classList.toggle('hidden', !!b); if (b) $('#fAset', el).checked = false; }
       if (!b) sat.readOnly = false;
       return b;
     };
@@ -2102,10 +2174,16 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       if (resep && (!(Number(String($('#fJml', el).value).replace(',', '.')) > 0) || !data.satuan)) { errOn('Jml', 'Bahan resep: isi jumlah & satuan resep (mis. 750 ml)'); bad = true; }
       if (bad) return toast('Lengkapi data yang ditandai merah', 'err');
       if (isOut && b && !await tanyaHarga(b, n, data.jumlah)) return;
+      const ak = $('#fAset', el);
+      if (ak && ak.checked && !b) {   // v4.5: pilih barang aset (yang sudah ada / baru) sebelum disimpan
+        let items;
+        try { items = (await apiCached('asetList', {}, () => {})).items || []; } catch (ex) { return toast('Daftar aset belum bisa dimuat. Cek koneksi.', 'err'); }
+        data.aset = await new Promise((res) => pilihAset({ nama: data.nama, jumlah: data.jumlah || 1, satuan: data.satuan }, items, async (x) => res(x)));
+      }
       busy(btn, true, 'Menyimpan…');
       try {
         if (edit) { data.id = edit.id; await api('update', data); toast('Perubahan tersimpan', 'ok'); }
-        else { data.id = newId(); if (foto) data.foto = foto; const r = await submit('addTransaction', data); toast(r.queued ? 'Disimpan di HP, dikirim otomatis nanti.' : (isOut ? 'Pengeluaran ' : 'Pemasukan ') + rp(n) + ' tersimpan', r.queued ? 'warn' : 'ok'); }
+        else { data.id = newId(); if (foto) data.foto = foto; const r = await submit('addTransaction', data); toast(r.queued ? 'Disimpan di HP, dikirim otomatis nanti.' : (isOut ? 'Pengeluaran ' : 'Pemasukan ') + rp(n) + ' tersimpan' + (r.aset ? ' · ' + r.aset.nama + ' +' + num(r.aset.jumlah) + ' masuk aset' : ''), r.queued ? 'warn' : 'ok', 3500); if (data.aset) swrClear(); }
         ingatSatBeli(data.nama, data.satuanBeli);
         m.close(); invalidate(); if (b || resep || (edit && isOut)) reloadMaster(); if (resep) toast(data.nama + ' sekarang bahan resep — bisa dipilih di resep', 'ok', 4000); refreshView();
       } catch (ex) { busy(btn, false); toast(ex.message, 'err', 4500); }
@@ -2235,7 +2313,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       row('kas', '👛 Kas kecil', 'Saldo ' + rp((S.master.saldo && S.master.saldo.akun['Kas Kecil']) || 0) + ' dari ' + rp(set.saldoKasKecil)) +
       row('stokbb', '🧺 Stok bahan baku', 'Sisa saat ini = masuk − terpakai resep') +
       row('stok', '📦 Stok opname bahan', 'Per kategori · bisa diisi owner atau kasir') +
-      row('aset', '🪑 Aset & inventaris', S.master.asetMasalah ? (S.master.asetMasalah.rusak ? S.master.asetMasalah.rusak + ' rusak' : '') + (S.master.asetMasalah.rusak && S.master.asetMasalah.hilang ? ' · ' : '') + (S.master.asetMasalah.hilang ? S.master.asetMasalah.hilang + ' hilang' : '') : 'Daftar aset, hitung kondisi baik / rusak / hilang') + '</div>' +
+      row('aset', '🪑 Aset & inventaris', S.master.asetMasalah ? asetMasalahTeks(S.master.asetMasalah) : 'Aset & perlengkapan habis pakai, hitung kondisi / sisa') + '</div>' +
       '<div class="section-title"><h2>Data master</h2></div><div class="card" style="padding:2px 16px">' +
       row('menu', '☕ Menu & harga', (S.master.menu || []).length + ' menu') + row('hpp', '🧪 HPP & resep', 'Lihat HPP & ubah takaran resep') +
       row('beli', '🧾 Riwayat pembelian', 'Per kategori · harga awal, akhir & rata-rata') +
@@ -2450,6 +2528,12 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '4.5', tgl: 'Desember 2026', judul: 'Ganti metode bayar, aset & perlengkapan, opname buta', isi: [
+      'Pembeli berganti QRIS ↔ Cash setelah transaksi tersimpan: tekan "Ganti ke Cash/QRIS" di pemberitahuan, atau dari Penjualan shift ini. Tanpa hapus transaksi; potongan QRIS menyesuaikan & tercatat di keterangan',
+      'Aset & inventaris dua jenis: aset (kondisi baik / rusak / hilang) dan perlengkapan habis pakai seperti kertas printer, tisu & sabun (sisa, pemakaian per bulan, peringatan hampir habis)',
+      'Belanja bisa langsung dimasukkan ke Aset & inventaris dengan cek nama mirip; belanja kas kecil kasir menunggu konfirmasi owner. Belanja tetap dihitung sebagai pengeluaran',
+      'Opname buta untuk kasir: kasir hanya mengisi hasil hitung tanpa melihat angka stok aplikasi; isian ulang terlihat oleh owner',
+      'Nama kasir lama di riwayat bisa disatukan ke nama sekarang (mis. Kasir1 → Ari); saat mengganti nama kasir ada pilihan ikut mengganti riwayat'] },
     { v: '4.4', tgl: 'Desember 2026', judul: 'Daftarkan & gabungkan bahan', isi: [
       'Bahan yang sudah dibeli atau ada di Stok Opname tetapi belum terdaftar muncul di Stok bahan baku, dan bisa didaftarkan sekaligus',
       'Konversi satuan saat mendaftarkan, misalnya 1 Kg = 1000 Gram, supaya stok & HPP tepat',
@@ -2549,8 +2633,35 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     const minP = kasir ? ymd(new Date(+blnIni.slice(0, 4), +blnIni.slice(5, 7) - 2, 1)).slice(0, 7) : '';
     const m = openSheet('<h3>Stok opname bahan</h3><div class="field"><label>Periode</label><input type="month" class="input nog" id="soP" value="' + periode + '" max="' + blnIni + '"' + (minP ? ' min="' + minP + '"' : '') + '></div><div id="soBody">' + skeleton(2) + '</div>', { guard: true });
     $('#soP', m.el).onchange = (e) => { m.close(); setTimeout(() => openStock(e.target.value, kat), 240); };
+    // v4.5 opname buta (kasir): hanya nama, satuan & kolom isian — tanpa angka stok aplikasi
+    const showButa = (r) => {
+      const kb = (b) => b.kategori || 'Lainnya', kats = [...new Set(r.items.map(kb))].sort(abjad);
+      if (kat && !kats.includes(kat)) kat = '';
+      const st = { q: '', kat }, items = r.items.slice().sort((a, b) => abjad(a.bahan, b.bahan));
+      $('#soBody', m.el).innerHTML = '<p class="faint" style="font-size:12.5px;margin-top:0">Hitung fisik lalu isi jumlahnya. Yang belum dihitung biarkan kosong. Hasil langsung dikirim ke owner.</p>' +
+        barDaftar({ ph: 'Cari bahan…', kat, kats }) +
+        '<div class="card" style="padding:2px 14px">' + items.map((b) => '<div class="bt-row" data-b="' + esc(b.bahan) + '" data-kt="' + esc(kb(b)) + '"><span><b>' + esc(b.bahan) + '</b><br><span class="faint" style="font-size:11.5px">' + esc(kb(b)) + (b.terisi ? ' · ✓ sudah dihitung' : '') + '</span></span>' +
+          '<span class="bt-in"><input inputmode="decimal" data-op placeholder="—" aria-label="Hasil hitung ' + esc(b.bahan) + '"><span>' + esc(b.satuan) + '</span></span></div>').join('') + '<div class="empty hidden" id="soKosong">Bahan tidak ditemukan</div></div>' +
+        '<div class="ld-bot"><button class="btn btn-primary" id="soSave">Simpan hasil hitung</button></div>';
+      const rows = $$('.bt-row', m.el);
+      const saring = () => { let n = 0; rows.forEach((x) => { const ok = (!st.kat || x.dataset.kt === st.kat) && (!st.q || x.dataset.b.toLowerCase().includes(st.q)); x.classList.toggle('hidden', !ok); if (ok) n++; }); $('#soKosong', m.el).classList.toggle('hidden', !!n); kat = st.kat; };
+      pasangBar(m.el, st, 'opname', saring); saring();
+      $('#soSave', m.el).onclick = async (e) => {
+        const values = {}, kt = new Set();
+        rows.forEach((x) => { const v = $('[data-op]', x).value.trim(); if (v === '') return; values[x.dataset.b] = Number(v.replace(',', '.')); kt.add(x.dataset.kt); });
+        const salah = Object.keys(values).find((k) => !(values[k] >= 0));
+        if (salah) return toast('Isian ' + salah + ' tidak valid', 'err');
+        if (!Object.keys(values).length) return toast('Isi minimal satu hasil hitung', 'err');
+        busy(e.currentTarget, true, 'Menyimpan…');
+        try {
+          const x = await api('saveOpname', { periode, values, kategori: kt.size === 1 ? [...kt][0] : '' });
+          m.bersih(); m.close(); toast('Hasil hitung tersimpan (' + (x.jumlah || Object.keys(values).length) + ' bahan)', 'ok', 3500);
+        } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
+      };
+    };
     try {
       const show = (r) => {
+      if (r.buta) return showButa(r);
       const kb = (b) => b.kategori || 'Lainnya', kats = [...new Set(r.items.map(kb))].sort(abjad);
       if (kat && !kats.includes(kat)) kat = '';
       const st = { q: '', kat }, items = r.items.slice().sort((a, b) => abjad(a.bahan, b.bahan));
@@ -2560,7 +2671,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
         '<p class="faint" style="font-size:12.5px;margin-top:0">Isi kolom <b>Opname</b> dengan hasil hitung fisik. Yang dikosongkan tetap memakai stok hitungan aplikasi.' + (anyFirst ? ' Bahan tanpa data bulan lalu: isi juga <b>Awal</b>.' : '') + (kasir ? ' Stok awal hanya bisa diubah owner.' : '') + '</p>' +
         barDaftar({ ph: 'Cari bahan…', kat, kats }) + '<div id="soDi" class="faint" style="font-size:12.5px;margin:0 2px 8px"></div>' +
         '<div class="scroll-x"><table class="tbl opn" style="min-width:' + (kasir ? 460 : 560) + 'px"><thead><tr><th>Bahan</th><th class="r">Awal</th><th class="r">Masuk</th><th class="r">Terpakai</th><th class="r">Teoretis</th><th class="r">Opname</th><th class="r">Selisih</th></tr></thead><tbody>' +
-        items.map((b) => '<tr data-b="' + esc(b.bahan) + '" data-kt="' + esc(kb(b)) + '" data-h="' + (b.harga || 0) + '" data-m="' + b.masuk + '" data-u="' + (b.jual + b.jatah) + '"><td><b>' + esc(b.bahan) + '</b><br><span class="faint" style="font-size:11px">' + esc(b.satuan) + '</span></td>' +
+        items.map((b) => '<tr data-b="' + esc(b.bahan) + '" data-kt="' + esc(kb(b)) + '" data-h="' + (b.harga || 0) + '" data-m="' + b.masuk + '" data-u="' + (b.jual + b.jatah) + '"><td><b>' + esc(b.bahan) + '</b><br><span class="faint" style="font-size:11px">' + esc(b.satuan) + '</span>' + ulangHTML((r.ulang || {})[b.bahan]) + '</td>' +
           '<td class="r">' + (b.adaAwalLalu || kasir ? '<span class="num">' + num(b.awal) + '</span>' : '<input inputmode="decimal" data-awal value="' + (b.awal || '') + '" placeholder="0">') + '</td><td class="r num">' + num(b.masuk) + '</td><td class="r num">' + num(b.jual + b.jatah) + '</td><td class="r num" data-teor>' + num(b.teoretis) + '</td>' +
           '<td class="r"><input inputmode="decimal" data-op value="' + (b.opname == null ? '' : b.opname) + '"></td><td class="r num" data-sel></td></tr>').join('') + '</tbody></table></div><div class="empty hidden" id="soKosong">Bahan tidak ditemukan</div>' +
         (kasir ? '' : '<div class="card" style="margin-top:12px;display:flex;justify-content:space-between"><b id="soNL">Nilai selisih</b><b class="num" id="soNilai">—</b></div><button class="btn btn-ghost" id="soKatEdit" style="margin-top:10px">🏷️ Atur kategori bahan</button>') +
@@ -2615,6 +2726,9 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       show(await apiCached('stock', { periode }, (v) => { if (document.body.contains(m.el) && !diketik()) show(v); }, m.el));
     } catch (e) { $('#soBody', m.el).innerHTML = errBox(e, () => { m.close(); openStock(periode, kat); }); }
   }
+  /* v4.5: isian opname yang diisi ulang (terlihat owner) */
+  const ulangHTML = (l) => l && l.length > 1 ? '<div class="ulang">✎ diisi ' + l.length + '×: ' + l.map((x) => esc(x.isian) + ' <span class="faint">(' + esc(namaPendek(x.oleh)) + ' ' + esc(String(x.waktu).slice(8, 10) + '/' + String(x.waktu).slice(5, 7) + ' ' + String(x.waktu).slice(11)) + ')</span>').join(' → ') + '</div>' : '';
+  const namaPendek = (o) => String(o || '').replace(/^Kasir - /, '');
   /* Nama mirip ("Sirup karamel" ≈ "Sirup Caramel") — aturan sama dengan server */
   const namaKunci = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '').replace(/ph/g, 'f').replace(/ck/g, 'k').replace(/c/g, 'k').replace(/q/g, 'k').replace(/x/g, 'ks').replace(/y/g, 'i').replace(/oe/g, 'u').replace(/dj/g, 'j').replace(/(.)\1+/g, '$1');
   function jarakNama(a, b) { if (a === b) return 0; let p = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[b.length]; }
@@ -2766,8 +2880,10 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
   async function openAset(tab) {
     const kasir = S.role === 'kasir';
     let mode = tab || (kasir ? 'hitung' : 'kondisi'), data = null; const st = { q: '', kat: '' };
-    const tabs = kasir ? [['hitung', 'Hitung aset'], ['kondisi', 'Kondisi']] : [['kondisi', 'Kondisi'], ['hitung', 'Hitung'], ['daftar', 'Daftar aset'], ['riwayat', 'Riwayat']];
-    const m = openSheet('<h3>Aset & inventaris</h3><div class="seg" id="asTab" style="margin-bottom:12px">' + tabs.map(([k, l]) => '<button data-at="' + k + '">' + l + '</button>').join('') + '</div><div id="asBody">' + skeleton(2) + '</div>', { guard: true });
+    if (kasir && mode === 'kondisi') mode = 'hitung';
+    // v4.5: kasir hanya menghitung (opname buta); owner punya tab Belanja baru bila server mendukung
+    const tabs = kasir ? [['hitung', 'Hitung aset']] : [['kondisi', 'Kondisi'], ['hitung', 'Hitung']].concat(S.master.fitur45 ? [['belanja', 'Belanja']] : []).concat([['daftar', 'Daftar'], ['riwayat', 'Riwayat']]);
+    const m = openSheet('<h3>Aset & inventaris</h3>' + (tabs.length > 1 ? '<div class="seg" id="asTab" style="margin-bottom:12px">' + tabs.map(([k, l]) => '<button data-at="' + k + '">' + l + '</button>').join('') + '</div>' : '') + '<div id="asBody">' + skeleton(2) + '</div>', { guard: true });
     const body = $('#asBody', m.el);
     const bar = () => barDaftar({ q: st.q, ph: 'Cari aset…', kat: st.kat, kats: data.kategori });
     const list = () => data.items.slice().sort((a, b) => abjad(a.nama, b.nama));
@@ -2775,40 +2891,52 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     const saring = () => { let n = 0; $$('[data-ai]', body).forEach((x) => { const ok = x.dataset.ai === '' || lolos(data.items.find((a) => a.id === x.dataset.ai) || { nama: '', kategori: st.kat }); x.classList.toggle('hidden', !ok); if (ok) n++; }); const k = $('#asKosong', body); if (k) k.classList.toggle('hidden', !!n); const t = $('#asNilai', body); if (t) t.textContent = rp(data.items.filter(lolos).reduce((s0, a) => s0 + a.baik * (a.nilai || 0), 0)); };
     const siap = () => { pasangBar(body, st, 'aset', saring); saring(); };
     const draw = () => {
-      $$('#asTab button', m.el).forEach((b) => b.classList.toggle('on', b.dataset.at === mode));
+      $$('#asTab button', m.el).forEach((b) => { b.classList.toggle('on', b.dataset.at === mode); if (b.dataset.at === 'belanja' && data && data.belum) b.textContent = 'Belanja' + (data.belum.length ? ' (' + data.belum.length + ')' : ''); });
       if (!data) return;
+      if (mode === 'belanja') return drawBelanja();
       if (!data.items.length && mode !== 'daftar') { body.innerHTML = '<div class="empty"><div class="e">🪑</div><b>Belum ada daftar aset</b><br>' + (kasir ? 'Owner perlu mengisi daftar aset dulu.' : 'Isi dulu di tab Daftar aset: nama, kategori & jumlah awal.') + '</div>'; return; }
       if (mode === 'kondisi') {
-        body.innerHTML = bar() + '<div class="card" style="padding:2px 14px">' + list().map((a) => '<div class="as-row" data-ai="' + esc(a.id) + '"><span><b>' + esc(a.nama) + '</b><br><span class="faint" style="font-size:11.5px">' + esc(a.kategori) + (a.terakhir ? ' · dihitung ' + esc(a.terakhir.oleh) + ', ' + esc(dayLabel(a.terakhir.tanggal)) : ' · belum pernah dihitung') + '</span></span>' +
-          '<span class="as-k"><b class="up">' + a.baik + '</b> baik' + (a.rusak ? ' · <b class="down">' + a.rusak + '</b> rusak' : '') + (a.hilang ? ' · <b class="down">' + a.hilang + '</b> hilang' : '') + '</span></div>').join('') + '<div class="empty hidden" id="asKosong">Aset tidak ditemukan</div></div>' +
+        body.innerHTML = bar() + '<div class="card" style="padding:2px 14px">' + list().map((a) => '<div class="as-row" data-ai="' + esc(a.id) + '"><span><b>' + esc(a.nama) + '</b>' + (a.habis ? ' <span class="pill habis">hampir habis</span>' : '') + '<br><span class="faint" style="font-size:11.5px">' + esc(a.kategori) + (a.jenis === 'Perlengkapan' ? ' · habis pakai' : '') + (a.terakhir ? ' · dihitung ' + esc(namaPendek(a.terakhir.oleh)) + ', ' + esc(dayLabel(a.terakhir.tanggal)) : ' · belum pernah dihitung') + (a.dibeli ? ' · +' + a.dibeli + ' dibeli sesudahnya' : '') + '</span>' + ulangHTML((data.ulang || {})[a.nama]) + '</span>' +
+          (a.jenis === 'Perlengkapan' ? '<span class="as-k"><b class="' + (a.habis ? 'down' : 'up') + '">' + num(a.baik) + '</b> ' + esc(a.satuan) + (a.minimum ? '<br><span class="faint">min. ' + num(a.minimum) + '</span>' : '') + (a.bulan && a.bulan.pakai != null ? '<br><span class="faint">terpakai bulan ini ' + num(a.bulan.pakai) + (a.nilai ? ' · ' + rp(a.bulan.pakai * a.nilai) : '') + '</span>' : '') + '</span>'
+            : '<span class="as-k"><b class="up">' + a.baik + '</b> baik' + (a.rusak ? ' · <b class="down">' + a.rusak + '</b> rusak' : '') + (a.hilang ? ' · <b class="down">' + a.hilang + '</b> hilang' : '') + '</span>') + '</div>').join('') + '<div class="empty hidden" id="asKosong">Aset tidak ditemukan</div></div>' +
           (!kasir ? '<div class="card" style="margin-top:12px;display:flex;justify-content:space-between"><span>Nilai aset (kondisi baik)</span><b class="num" id="asNilai"></b></div>' : '');
         siap();
       } else if (mode === 'hitung') {
-        body.innerHTML = bar() + '<p class="faint" style="font-size:12.5px;margin:0 2px 8px">Hitung fisik lalu isi jumlah per kondisi. Angka awal = hasil hitung terakhir.</p>' +
-          list().map((a) => '<div class="card as-h" data-ai="' + esc(a.id) + '" data-id="' + esc(a.id) + '"><div style="display:flex;justify-content:space-between"><b>' + esc(a.nama) + '</b><span class="faint" style="font-size:12px">tercatat ' + a.jumlah + ' ' + esc(a.satuan) + '</span></div>' +
-            '<div class="as-in"><label>Baik<input inputmode="numeric" data-f="baik" value="' + a.baik + '"></label><label>Rusak<input inputmode="numeric" data-f="rusak" value="' + a.rusak + '"></label><label>Hilang<input inputmode="numeric" data-f="hilang" value="' + a.hilang + '"></label></div>' +
+        const buta = !!data.buta, v = (x) => (buta || x == null ? '' : x);
+        body.innerHTML = bar() + '<p class="faint" style="font-size:12.5px;margin:0 2px 8px">' + (buta ? 'Hitung fisik lalu isi jumlahnya. Barang yang belum dihitung biarkan kosong.' : 'Hitung fisik lalu isi jumlah per kondisi. Angka awal = hasil hitung terakhir.') + '</p>' +
+          list().map((a) => '<div class="card as-h" data-ai="' + esc(a.id) + '" data-id="' + esc(a.id) + '" data-j="' + esc(a.jenis || 'Aset') + '"><div style="display:flex;justify-content:space-between;gap:8px"><b>' + esc(a.nama) + '</b><span class="faint" style="font-size:12px">' + (buta ? (a.dihitung ? '✓ dihitung ' + esc(dayLabel(a.dihitung)) : esc(a.satuan)) : 'tercatat ' + a.jumlah + ' ' + esc(a.satuan)) + '</span></div>' +
+            (a.jenis === 'Perlengkapan' ? '<div class="as-in one"><label>Sisa (' + esc(a.satuan) + ')<input inputmode="decimal" data-f="baik" value="' + v(a.baik) + '" placeholder="' + (buta ? '—' : '') + '"></label></div>'
+              : '<div class="as-in"><label>Baik<input inputmode="numeric" data-f="baik" value="' + v(a.baik) + '" placeholder="' + (buta ? '—' : '') + '"></label><label>Rusak<input inputmode="numeric" data-f="rusak" value="' + v(a.rusak) + '" placeholder="' + (buta ? '—' : '') + '"></label><label>Hilang<input inputmode="numeric" data-f="hilang" value="' + v(a.hilang) + '" placeholder="' + (buta ? '—' : '') + '"></label></div>') +
             '<input class="input sm" data-f="catatan" placeholder="Catatan (mis. kaki patah)" maxlength="120"></div>').join('') +
           '<div class="empty hidden" id="asKosong">Aset tidak ditemukan</div><div class="ld-bot"><button class="btn btn-primary" id="asSave">Simpan hasil hitung</button></div>';
         siap();
         $('#asSave', body).onclick = async (e) => {
           const diubah = (c) => $$('[data-f]', c).some((x) => x.value !== x.defaultValue), ktB = Object.fromEntries(data.items.map((a) => [a.id, a.kategori]));
-          const items = $$('.as-h', body).filter((c) => !st.kat || ktB[c.dataset.id] === st.kat || diubah(c)).map((c) => ({ id: c.dataset.id, baik: +digits($('[data-f=baik]', c).value), rusak: +digits($('[data-f=rusak]', c).value), hilang: +digits($('[data-f=hilang]', c).value), catatan: $('[data-f=catatan]', c).value.trim() }));
+          const isi = (c, f) => { const x = $('[data-f=' + f + ']', c); return x && x.value.trim() !== '' ? Number(x.value.replace(',', '.')) || 0 : ''; };
+          const items = $$('.as-h', body).filter((c) => (buta ? ['baik', 'rusak', 'hilang'].some((f) => isi(c, f) !== '') : !st.kat || ktB[c.dataset.id] === st.kat || diubah(c)))
+            .map((c) => { const o = { id: c.dataset.id, baik: isi(c, 'baik'), rusak: isi(c, 'rusak'), hilang: isi(c, 'hilang'), catatan: $('[data-f=catatan]', c).value.trim() }; if (!buta) ['baik', 'rusak', 'hilang'].forEach((f) => { if (o[f] === '') o[f] = 0; }); return o; });
+          if (!items.length) return toast('Isi minimal satu hasil hitung', 'err');
           busy(e.currentTarget, true, 'Menyimpan…');
           try {
             const r = await api('opnameAset', { items });
             if (!kasir) { S.master.asetMasalah = r.masalah; LS.set('master', S.master); }
-            m.bersih(); toast('Hasil hitung ' + r.jumlah + ' aset tersimpan', 'ok'); await load(); mode = 'kondisi'; draw();
+            m.bersih(); toast('Hasil hitung ' + r.jumlah + ' barang tersimpan', 'ok');
+            if (kasir) return m.close();
+            await load(); mode = 'kondisi'; draw();
           } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
         };
       } else if (mode === 'daftar') {
         const rows = list().map((a) => Object.assign({}, a));
         const drawD = () => {
-          body.innerHTML = '<datalist id="asKatList">' + [...new Set(['Furnitur', 'Peralatan', 'Elektronik', 'Perlengkapan'].concat(data.kategori))].map((k) => '<option value="' + esc(k) + '">').join('') + '</datalist>' + bar() +
+          body.innerHTML = '<datalist id="asKatList">' + [...new Set(['Furnitur', 'Peralatan', 'Elektronik', 'ATK', 'Kebersihan', 'Perlengkapan saji'].concat(data.kategori))].map((k) => '<option value="' + esc(k) + '">').join('') + '</datalist>' + bar() +
             rows.map((a, i) => '<div class="card as-d" data-ai="' + esc(a.id || '') + '" data-i="' + i + '"><div class="row2"><input class="input sm" data-f="nama" value="' + esc(a.nama || '') + '" placeholder="Nama aset (mis. Kursi)"><input class="input sm" data-f="kategori" data-list="asKatList" value="' + esc(a.kategori || '') + '" placeholder="Kategori" autocomplete="off"></div>' +
               '<div class="row2" style="margin-top:6px"><input class="input sm" data-f="awal" inputmode="numeric" value="' + (a.awal != null ? a.awal : '') + '" placeholder="Jumlah awal"><input class="input sm" data-f="nilai" inputmode="numeric" value="' + (a.nilai ? fmtDigits(a.nilai) : '') + '" placeholder="Nilai per unit (Rp)"></div>' +
+              (S.master.fitur45 ? '<div class="row2" style="margin-top:6px"><select class="input sm" data-f="jenis"><option value="Aset"' + (a.jenis !== 'Perlengkapan' ? ' selected' : '') + '>Aset (kondisi)</option><option value="Perlengkapan"' + (a.jenis === 'Perlengkapan' ? ' selected' : '') + '>Habis pakai (sisa)</option></select>' +
+                '<input class="input sm" data-f="minimum" inputmode="numeric" value="' + (a.minimum || '') + '" placeholder="Batas minimum"' + (a.jenis === 'Perlengkapan' ? '' : ' disabled') + '></div><div class="row2" style="margin-top:6px"><input class="input sm" data-f="satuan" value="' + esc(a.satuan || '') + '" placeholder="Satuan (Unit, Rim, Roll, Pack)"><span></span></div>' : '') +
               '<button class="link" data-del="' + i + '" style="color:var(--red);margin-top:6px;background:none;border:0;padding:4px 0">Hapus dari daftar</button></div>').join('') +
             '<button class="btn btn-ghost" id="asAdd">+ Tambah aset</button><div class="ld-bot"><button class="btn btn-primary" id="asSaveD">Simpan daftar aset</button></div>';
           siap();
+          body.onchange = (e) => { if (e.target.dataset.f === 'jenis') { const mn = $('[data-f=minimum]', e.target.closest('.as-d')); mn.disabled = e.target.value !== 'Perlengkapan'; if (mn.disabled) mn.value = ''; } };
           $('#asAdd', body).onclick = () => { sync(); rows.push({ nama: '', kategori: st.kat || '', awal: '', nilai: 0 }); m.kotor(); drawD(); const c = $$('.as-d', body).pop(); if (c) { c.scrollIntoView({ block: 'center' }); $('input', c).focus(); } };
           $$('[data-del]', body).forEach((b) => { b.onclick = async () => {
             sync(); const i = +b.dataset.del, a = rows[i];
@@ -2816,14 +2944,15 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
               if (!await confirmBox('Hapus ' + a.nama + '?', a.nama + ' (' + a.jumlah + ' ' + (a.satuan || 'unit') + ') hilang dari daftar aset. Riwayat hitungnya tetap tersimpan.', 'Ya, hapus', true)) return;
               busy(b, true);
               // langsung dihapus di server; perubahan lain yang belum disimpan tetap ada di layar
-              try { data = await api('saveAset', { items: data.items.filter((x) => x.id !== a.id).map((x) => ({ id: x.id, nama: x.nama, kategori: x.kategori, awal: x.awal, satuan: x.satuan, nilai: x.nilai })) }); if (!data.kategori) data.kategori = []; toast(a.nama + ' dihapus', 'ok'); }
+              try { data = await api('saveAset', { items: data.items.filter((x) => x.id !== a.id).map((x) => ({ id: x.id, nama: x.nama, kategori: x.kategori, awal: x.awal, satuan: x.satuan, nilai: x.nilai, jenis: x.jenis, minimum: x.minimum })) }); if (!data.kategori) data.kategori = []; toast(a.nama + ' dihapus', 'ok'); }
               catch (ex) { busy(b, false); return toast(ex.message, 'err', 4500); }
             }
             rows.splice(rows.indexOf(a), 1); drawD();
           }; });
           $('#asSaveD', body).onclick = async (e) => {
             sync();
-            const items = rows.filter((a) => a.nama.trim()).map((a) => ({ id: a.id, nama: a.nama.trim(), kategori: a.kategori.trim(), awal: +digits(String(a.awal)), satuan: a.satuan || 'Unit', nilai: +digits(String(a.nilai || 0)) }));
+            const items = rows.filter((a) => a.nama.trim()).map((a) => Object.assign({ id: a.id, nama: a.nama.trim(), kategori: a.kategori.trim(), awal: +digits(String(a.awal)), satuan: String(a.satuan || '').trim() || 'Unit', nilai: +digits(String(a.nilai || 0)) },
+              S.master.fitur45 ? { jenis: a.jenis || 'Aset', minimum: a.jenis === 'Perlengkapan' ? +digits(String(a.minimum || 0)) : 0 } : {}));
             busy(e.currentTarget, true, 'Menyimpan…');
             try { data = await api('saveAset', { items }); if (!data.kategori) data.kategori = []; m.bersih(); toast('Daftar aset tersimpan', 'ok'); mode = 'kondisi'; draw(); }
             catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
@@ -2836,7 +2965,30 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
         const rw = data.riwayat || [];
         body.innerHTML = rw.length ? '<div class="card" style="padding:2px 14px">' + rw.map((o) => '<div class="as-row"><span><b>' + esc(o.nama) + '</b><br><span class="faint" style="font-size:11.5px">' + esc(o.oleh) + ' · ' + esc(o.waktu.slice(8, 10) + '/' + o.waktu.slice(5, 7) + ' ' + o.waktu.slice(11)) + (o.catatan ? ' · ' + esc(o.catatan) : '') + '</span></span>' +
           '<span class="as-k">' + o.baik + ' baik' + (o.rusak ? ' · <b class="down">' + o.rusak + ' rusak</b>' : '') + (o.hilang ? ' · <b class="down">' + o.hilang + ' hilang</b>' : '') + (o.baik + o.rusak !== o.sebelum ? '<br><span class="faint">sebelumnya ' + o.sebelum + '</span>' : '') + '</span></div>').join('') + '</div>' : '<div class="empty">Belum ada riwayat hitung aset</div>';
+        const mk = data.masuk || [];
+        if (mk.length) body.insertAdjacentHTML('beforeend', '<div class="section-title"><h2>Masuk dari belanja</h2></div><div class="card" style="padding:2px 14px">' + mk.map((x) => '<div class="as-row"><span><b>' + esc(x.nama) + '</b><br><span class="faint" style="font-size:11.5px">' + esc(shortDate(x.tanggal)) + ' · ' + esc(x.item) + ' · ' + esc(namaPendek(x.oleh)) + '</span></span><span class="as-k up">+' + num(x.jumlah) + (x.nilai ? '<br><span class="faint">' + rp(x.nilai) + '/unit</span>' : '') + '</span></div>').join('') + '</div>');
       }
+    };
+    // v4.5: belanja (kas kecil kasir & pengeluaran lain) yang belum dimasukkan ke aset
+    let blMode = 'kk';
+    const drawBelanja = () => {
+      const L = (data.belum || []).filter((b) => blMode === 'semua' || b.kasKecil);
+      body.innerHTML = '<p class="faint" style="font-size:12.5px;margin:0 2px 8px">Belanja 60 hari terakhir yang belum masuk Aset & inventaris (selain bahan baku). Masukkan bila barangnya perlu dihitung, abaikan bila tidak.</p>' +
+        '<div class="chips" style="margin-bottom:10px"><button class="chip' + (blMode === 'kk' ? ' on' : '') + '" data-bm="kk">Kas kecil kasir</button><button class="chip' + (blMode === 'semua' ? ' on' : '') + '" data-bm="semua">Semua belanja</button></div>' +
+        (L.length ? '<div class="card" style="padding:2px 14px">' + L.map((b) => '<div class="as-row"><span style="min-width:0"><b>' + esc(b.nama) + '</b><br><span class="faint" style="font-size:11.5px">' + esc(shortDate(b.tanggal)) + ' · ' + num(b.jumlah || 1) + ' ' + esc(b.satuan || '') + ' · ' + rp(b.nominal) + ' · ' + esc(b.cc) + (b.kasKecil ? ' · ' + esc(namaPendek(b.oleh)) : '') + '</span></span>' +
+          '<span style="display:flex;gap:6px;flex:none"><button class="btn btn-sm btn-primary" data-bin="' + esc(b.id) + '" style="width:auto;padding:0 12px">Masukkan</button><button class="btn btn-sm btn-ghost" data-bab="' + esc(b.id) + '" style="width:auto;padding:0 10px" aria-label="Abaikan">✕</button></span></div>').join('') + '</div>' : '<div class="empty">Tidak ada belanja yang menunggu</div>');
+      body.onclick = async (e) => {
+        const bm = e.target.closest('[data-bm]'); if (bm) { blMode = bm.dataset.bm; return drawBelanja(); }
+        const ab = e.target.closest('[data-bab]');
+        if (ab) { busy(ab, true); try { await api('asetAbaikan', { trxId: ab.dataset.bab }); data.belum = data.belum.filter((x) => x.id !== ab.dataset.bab); swrClear(); draw(); } catch (ex) { busy(ab, false); toast(ex.message, 'err'); } return; }
+        const bi = e.target.closest('[data-bin]'); if (!bi) return;
+        const b = data.belum.find((x) => x.id === bi.dataset.bin);
+        pilihAset({ nama: b.nama, jumlah: b.jumlah || 1, satuan: b.satuan }, data.items, async (x) => {
+          const r = await api('asetMasuk', Object.assign({ trxId: b.id }, x));
+          data = r; if (!data.kategori) data.kategori = []; swrClear(); S.master.asetMasalah = asetMasalahDari(data); LS.set('master', S.master);
+          toast(r.masukkan.nama + ' +' + num(r.masukkan.jumlah) + ' masuk aset', 'ok'); draw();
+        });
+      };
     };
     const load = async (cepat) => {
       data = await (cepat ? apiCached('asetList', {}, (v, basi) => { data = v; if (!data.kategori) data.kategori = []; if (document.body.contains(m.el) && (basi || mode === 'kondisi' || mode === 'riwayat')) draw(); }, m.el) : api('asetList', {}));
@@ -2849,6 +3001,31 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     try { await load(true); draw(); } catch (e) { body.innerHTML = errBox(e, () => { m.close(); openAset(mode); }); }
   }
 
+  const asetMasalahDari = (d) => { let r = 0, h = 0, x = 0; (d.items || []).forEach((a) => { r += a.rusak || 0; h += a.hilang || 0; if (a.habis) x++; }); return r || h || x ? { rusak: r, hilang: h, habis: x } : null; };
+  const asetMasalahTeks = (a) => [a.rusak ? a.rusak + ' rusak' : '', a.hilang ? a.hilang + ' hilang' : '', a.habis ? a.habis + ' hampir habis' : ''].filter(Boolean).join(' · ');
+  /* v4.5: pilih barang aset untuk belanja — barang yang sudah ada (cek nama mirip) atau barang baru */
+  function pilihAset(o, items, simpan) {
+    const mirip = items.filter((a) => a.nama.toLowerCase() === String(o.nama).trim().toLowerCase() || namaMirip(o.nama, a.nama));
+    const m = openSheet('<h3>Masukkan ke aset</h3><p class="faint" style="font-size:12.5px;margin-top:-6px">' + esc(o.nama) + ' · ' + num(o.jumlah) + ' ' + esc(o.satuan || '') + '</p>' +
+      '<div class="field"><label>Barang</label><select class="input" id="paId"><option value="">+ Barang baru</option>' + items.slice().sort((a, b) => abjad(a.nama, b.nama)).map((a) => '<option value="' + esc(a.id) + '"' + (mirip[0] && mirip[0].id === a.id ? ' selected' : '') + '>' + esc(a.nama) + ' (' + esc(a.jenis === 'Perlengkapan' ? 'habis pakai' : 'aset') + ')</option>').join('') + '</select>' +
+      (mirip[0] ? '<div class="faint" style="font-size:12px;margin-top:4px">Apakah maksud Anda <b>' + esc(mirip[0].nama) + '</b>? Sudah dipilih supaya tidak tercatat 2 kali.</div>' : '') + '</div>' +
+      '<div id="paBaru"><div class="field"><label>Nama barang</label><input class="input" id="paNama" maxlength="60" value="' + esc(o.nama) + '"></div>' +
+      '<div class="field"><label>Jenis</label><div class="seg" id="paJenis"><button data-j="Aset" class="on">Aset (kondisi)</button><button data-j="Perlengkapan">Habis pakai (sisa)</button></div></div>' +
+      '<div class="row2"><div class="field"><label>Kategori</label><input class="input" id="paKat" list="paKatL" placeholder="Furnitur, ATK…"><datalist id="paKatL">' + [...new Set(['Furnitur', 'Peralatan', 'Elektronik', 'ATK', 'Kebersihan', 'Perlengkapan saji'].concat(items.map((a) => a.kategori)))].map((k) => '<option value="' + esc(k) + '">').join('') + '</datalist></div><div class="field"><label>Satuan</label><input class="input" id="paSat" value="' + esc(o.satuan || 'Unit') + '"></div></div></div>' +
+      '<div class="field"><label>Jumlah masuk</label><input class="input" id="paJml" inputmode="decimal" value="' + esc(o.jumlah || 1) + '"></div><button class="btn btn-primary" id="paGo">Masukkan</button>');
+    const el = m.el; let jenis = 'Aset';
+    const baru = () => $('#paBaru', el).classList.toggle('hidden', !!$('#paId', el).value); baru();
+    $('#paId', el).onchange = baru;
+    $('#paJenis', el).onclick = (e) => { const b = e.target.closest('[data-j]'); if (!b) return; jenis = b.dataset.j; $$('#paJenis button', el).forEach((x) => x.classList.toggle('on', x === b)); };
+    $('#paGo', el).onclick = async (e) => {
+      const id = $('#paId', el).value, jml = Number(String($('#paJml', el).value).replace(',', '.'));
+      if (!(jml > 0)) return toast('Isi jumlah masuk', 'err');
+      const x = id ? { idAset: id, jumlah: jml } : { nama: $('#paNama', el).value.trim(), jenis, kategori: $('#paKat', el).value.trim(), satuan: $('#paSat', el).value.trim(), jumlah: jml };
+      if (!id && !x.nama) return toast('Isi nama barang', 'err');
+      busy(e.currentTarget, true, 'Menyimpan…');
+      try { await simpan(x); m.close(); } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
+    };
+  }
   function openHpp() {
     const target = S.master.settings.targetHpp, opsi = [['az', 'Abjad'], ['tinggi', 'HPP tertinggi'], ['tanpa', 'Belum ada resep']];
     const st = { q: '', kat: '', urut: urutGet('hpp', opsi) }, buka = {};
@@ -3277,8 +3454,10 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
         '<div style="display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:0"><b style="' + (u.aktif ? '' : 'opacity:.5') + '">' + esc(u.nama) + '</b><div class="faint" style="font-size:12px">' + (u.aktif ? 'Aktif' : 'Nonaktif') + ' · dibuat ' + esc(u.dibuat.slice(0, 10)) + '</div></div>' +
         '<button class="btn btn-ghost btn-sm" data-edit="' + esc(u.id) + '" style="width:auto;flex:none;padding:0 14px">Ubah</button><button class="toggle' + (u.aktif ? ' on' : '') + '" data-tog="' + esc(u.id) + '" aria-label="Aktif"></button></div>').join('') + '</div>' : '<div class="empty">Belum ada user kasir</div>') +
         '<button class="btn btn-primary" id="uAdd" style="margin-top:14px">+ Tambah kasir</button>' +
-        (!aktif ? '<div class="alert" style="margin-top:12px">Selama belum ada user kasir aktif, PIN kasir lama masih bisa dipakai. Setelah kasir pertama ditambahkan, PIN lama otomatis tidak berlaku. <button class="link" id="uOld" style="background:none;border:0;padding:0">Ganti PIN kasir lama</button></div>' : '');
+        (!aktif ? '<div class="alert" style="margin-top:12px">Selama belum ada user kasir aktif, PIN kasir lama masih bisa dipakai. Setelah kasir pertama ditambahkan, PIN lama otomatis tidak berlaku. <button class="link" id="uOld" style="background:none;border:0;padding:0">Ganti PIN kasir lama</button></div>' : '') +
+        '<div id="uLama"></div>';
       $('#uAdd', el).onclick = () => editUser(null, users, draw);
+      if (S.master.fitur45) namaLamaBox($('#uLama', el));
       const old = $('#uOld', el); if (old) old.onclick = () => changePin('kasir');
       $('#uBody', el).onclick = async (e) => {
         const ed = e.target.closest('[data-edit]'); if (ed) return editUser(users.find((u) => u.id === ed.dataset.edit), users, draw);
@@ -3291,6 +3470,25 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     };
     apiCached('kasirUsers', {}, (v) => { if (document.body.contains(m.el) && !$('.sheet:not(:last-child)')) draw(v.users); }, m.el).then((r) => draw(r.users)).catch((e) => { $('#uBody', el).innerHTML = errBox(e, () => { m.close(); openUsers(); }); });
   }
+  /* v4.5: nama kasir lama di riwayat (mis. Kasir1 yang sudah diganti Ari) disatukan ke nama sekarang */
+  async function namaLamaBox(host, data) {
+    try { data = data || await api('namaLama', {}); } catch (e) { return; }
+    if (!document.body.contains(host)) return;
+    if (!data.list.length) { host.innerHTML = ''; return; }
+    host.innerHTML = '<div class="section-title"><h2>Nama lama di riwayat</h2></div><p class="faint" style="font-size:12.5px;margin:-4px 2px 8px">Nama ini masih tercatat di transaksi, shift, presensi, atau opname, tetapi tidak dipakai user kasir mana pun. Satukan ke nama sekarang supaya laporan & presensi tidak terpisah.</p>' +
+      data.list.map((x, i) => '<div class="card" style="padding:12px 14px;margin-bottom:8px"><b>' + esc(x.nama) + '</b><div class="faint" style="font-size:12px">' + [x.transaksi ? x.transaksi + ' transaksi' : '', x.shift ? x.shift + ' shift' : '', x.presensi ? x.presensi + ' presensi' : '', x.opname ? x.opname + ' opname' : ''].filter(Boolean).join(' · ') + '</div>' +
+        '<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><span style="font-size:13px">jadi</span><select class="input sm" data-nl="' + i + '" style="flex:1">' + '<option value="">— pilih kasir —</option>' + data.users.map((u) => '<option value="' + esc(u.id) + '"' + (u.id === x.saran ? ' selected' : '') + '>' + esc(u.nama) + '</option>').join('') + '</select>' +
+        '<button class="btn btn-sm btn-primary" data-nlgo="' + i + '" style="width:auto;padding:0 14px">Satukan</button></div></div>').join('');
+    host.onclick = async (e) => {
+      const b = e.target.closest('[data-nlgo]'); if (!b) return;
+      const x = data.list[+b.dataset.nlgo], id = $('[data-nl="' + b.dataset.nlgo + '"]', host).value, u = data.users.find((y) => y.id === id);
+      if (!u) return toast('Pilih kasirnya dulu', 'err');
+      if (!await confirmBox('Satukan ' + x.nama + ' ke ' + u.nama + '?', 'Semua catatan atas nama ' + x.nama + ' (transaksi, shift, presensi, opname) diganti menjadi ' + u.nama + '. Pastikan memang orang yang sama.', 'Ya, satukan')) return;
+      busy(b, true, '…');
+      try { const r = await api('satukanNama', { lama: x.nama, id }); toast(r.diganti + ' catatan ' + x.nama + ' sekarang atas nama ' + u.nama, 'ok', 4000); swrClear(); namaLamaBox(host, r); }
+      catch (ex) { busy(b, false); toast(ex.message, 'err', 4500); }
+    };
+  }
   function editUser(u, users, done) {
     const m = openSheet('<h3>' + (u ? 'Ubah kasir' : 'Tambah kasir') + '</h3>' +
       '<div class="field"><label>Nama kasir</label><input class="input" id="uNama" maxlength="30" placeholder="Contoh: Deri" value="' + esc(u ? u.nama : '') + '" autocomplete="off"></div>' +
@@ -3299,6 +3497,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       '<div class="row2"><div class="field"><label>Jam masuk khusus</label><input class="input" type="time" id="uJM" value="' + esc(u && u.jamMasuk || '') + '"></div><div class="field"><label>Jam pulang khusus</label><input class="input" type="time" id="uJP" value="' + esc(u && u.jamPulang || '') + '"></div></div>' +
       '<p class="faint" style="font-size:12px;margin:-8px 2px 12px">Kosongkan bila mengikuti jadwal umum' + (S.master.settings.jamMasuk ? ' (' + esc(S.master.settings.jamMasuk) + '–' + esc(S.master.settings.jamPulang || '?') + ')' : '') + '.</p>' +
       '<p class="faint" style="font-size:12px;margin:-4px 2px 12px">PIN tiap kasir harus berbeda, dan tidak boleh sama dengan PIN owner.' + (u ? ' Mengganti nama atau PIN membuat kasir ini keluar dari HP-nya dan perlu masuk lagi.' : '') + '</p>' +
+      (u && S.master.fitur45 ? '<label class="resep-chk hidden" id="uRiwBox"><input type="checkbox" id="uRiw" checked><span><b>Ganti juga di riwayat lama</b><br><span class="faint">Transaksi, shift, presensi & opname atas nama ' + esc(u.nama) + ' ikut memakai nama baru. Matikan bila nama lama tetap ingin terlihat di riwayat.</span></span></label>' : '') +
       '<div class="err-msg hidden" id="uErr" style="margin-bottom:10px"></div><button class="btn btn-primary" id="uSave">Simpan</button>' +
       (u ? '<button class="btn btn-ghost" id="uDel" style="margin-top:10px;color:var(--red)">Hapus kasir</button><p class="faint" style="font-size:12px;margin:6px 2px 0;text-align:center">Hanya untuk kasir yang belum pernah bertransaksi atau membuka shift.</p>' : ''));
     const el = m.el, er = $('#uErr', el);
@@ -3310,6 +3509,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       catch (ex) { busy(e.currentTarget, false); er.classList.remove('hidden'); er.textContent = ex.message; }
     };
     setTimeout(() => $('#uNama', el).focus(), 300);
+    const rb = $('#uRiwBox', el); if (rb) $('#uNama', el).addEventListener('input', () => rb.classList.toggle('hidden', $('#uNama', el).value.trim() === u.nama));
     $('#uSave', el).onclick = async (e) => {
       const nama = $('#uNama', el).value.trim(), a = $('#uPin', el).value.trim(), b = $('#uPin2', el).value.trim();
       er.classList.remove('hidden');
@@ -3318,7 +3518,8 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       if (!u || a) { if (!/^\d{6,12}$/.test(a)) { er.textContent = 'PIN harus 6–12 angka'; return; } if (a !== b) { er.textContent = 'PIN tidak sama'; return; } }
       busy(e.currentTarget, true);
       try {
-        const r = await api('saveKasirUser', { id: u ? u.id : '', nama, pin: a, jamMasuk: $('#uJM', el).value, jamPulang: $('#uJP', el).value });
+        const r = await api('saveKasirUser', { id: u ? u.id : '', nama, pin: a, jamMasuk: $('#uJM', el).value, jamPulang: $('#uJP', el).value, gantiRiwayat: !!(rb && !rb.classList.contains('hidden') && $('#uRiw', el).checked) });
+        if (rb && !rb.classList.contains('hidden')) swrClear();
         toast(u ? 'Data ' + nama + ' tersimpan' : nama + ' ditambahkan. Masuk dengan PIN-nya di HP kasir.', 'ok', 3500); m.close(); done(r.users);
       } catch (ex) { busy(e.currentTarget, false); er.textContent = ex.message; }
     };
