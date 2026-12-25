@@ -823,3 +823,9 @@ body.fx1 #kopi i:nth-of-type(2) { animation-delay: .6s; } body.fx1 #kopi i:nth-o
 #kopiInfo .kd i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); } #kopiInfo .kd i.on { background: var(--forest); }
 .fx-masuk { animation: fxMasuk .28s ease-out; }
 @keyframes fxMasuk { from { transform: translateY(-8px); opacity: 0; } }
+
+/* ---------- v4.4 ---------- */
+.tbl.stk { min-width: 500px; table-layout: fixed; }
+.tbl.stk th:first-child { width: 186px; } .tbl.stk th:nth-child(2) { width: 92px; }
+.tbl.stk .hps { width: 34px; height: 40px; font-size: 15px; } .tbl.stk .sb-n > span { min-width: 0; overflow-wrap: anywhere; }
+.bl-kv { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 14px; } .bl-kv .input { width: 110px; }
