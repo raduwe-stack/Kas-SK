@@ -1477,7 +1477,7 @@
       '<div class="card" style="margin-top:14px"><div style="display:flex;justify-content:space-between"><span class="muted">Total dihitung</span><b class="num" id="tTot"></b></div><div style="display:flex;justify-content:space-between;margin-top:6px"><span class="muted">Selisih</span><b class="num" id="tSel"></b></div>' +
       '<div style="display:flex;justify-content:space-between;margin-top:6px;padding-top:8px;border-top:1px dashed var(--line)"><b>Setoran untuk owner</b><b class="num" id="tSet"></b></div></div>' +
       '<div class="field" style="margin-top:14px"><label>Catatan (wajib jika ada selisih uang laci atau QRIS)</label><textarea class="input" id="tKet" maxlength="300" placeholder="Contoh: kembalian pelanggan kurang 5.000"></textarea></div>' +
-      '<div class="faint" id="tInfo" style="font-size:12.5px;text-align:center;margin-bottom:8px">Memeriksa angka terbaru…</div><button class="btn btn-primary" id="tSave" disabled>Tutup shift</button>';
+      '<div class="faint" id="tInfo" style="font-size:12.5px;text-align:center;margin-bottom:8px">Memeriksa angka terbaru…</div><div class="down hidden" id="tPerlu" style="font-size:13px;font-weight:600;text-align:center;margin-bottom:8px">⬆️ Pilih hasil Cek QRIS di atas dulu</div><button class="btn btn-primary" id="tSave" disabled>Tutup shift</button>';
     buka();
     if (isian) { $('#tKet').value = isian.ket; $('#tQm').value = isian.qm; }
     const exp = modal0 + r.cash;
@@ -1498,9 +1498,13 @@
       const m = e.target.closest('[data-dm]'), p = e.target.closest('[data-dp]');
       if (m || p) { const k = (m || p).dataset[m ? 'dm' : 'dp'], inp = $('[data-dn="' + k + '"]', body); inp.value = Math.max(0, (Number(inp.value) || 0) + (m ? -1 : 1)) || ''; calc(); return; }
       const qb = e.target.closest('[data-q]');
-      if (qb) { qmode = body.dataset.q = qb.dataset.q; $$('#tQc button', body).forEach((x) => x.classList.toggle('on', x === qb)); $('#tQbox').classList.toggle('hidden', qmode !== 'beda'); if (qmode === 'beda') setTimeout(() => $('#tQm').focus(), 50); calc(); return; }
+      if (qb) { qmode = body.dataset.q = qb.dataset.q; $$('#tQc button', body).forEach((x) => x.classList.toggle('on', x === qb)); qb.closest('.card').classList.remove('perlu'); const qm0 = $('.qc-msg', body); if (qm0) qm0.remove(); $('#tPerlu').classList.add('hidden'); $('#tQbox').classList.toggle('hidden', qmode !== 'beda'); if (qmode === 'beda') setTimeout(() => $('#tQm').focus(), 50); calc(); return; }
       if (e.target.closest('#tSave')) {
-        if (!qmode) { $('#tQc').scrollIntoView({ behavior: 'smooth', block: 'center' }); return toast('Pilih hasil cek QRIS dulu: Cocok, Berbeda, atau Tidak bisa dicek', 'err', 4000); }
+        if (!qmode) {   // v4.5: tanda merah di kotak Cek QRIS & pesan di atas tombol (toast saja mudah terlewat)
+          const qc = $('#tQc'), kartu = qc.closest('.card'); kartu.classList.add('perlu'); $('#tPerlu').classList.remove('hidden');
+          if (!$('.qc-msg', kartu)) qc.insertAdjacentHTML('beforebegin', '<div class="qc-msg">Pilih dulu salah satu: Cocok, Berbeda, atau Tidak bisa dicek</div>');
+          qc.scrollIntoView({ behavior: 'smooth', block: 'center' }); fxVib(60); return toast('Pilih hasil cek QRIS dulu: Cocok, Berbeda, atau Tidak bisa dicek', 'err', 5000);
+        }
         if (qmode === 'beda' && $('#tQm').value.trim() === '') return toast('Isi total QRIS menurut aplikasi merchant', 'err');
         const { tot, sel, qm, qs } = calc(), ket = $('#tKet').value.trim();
         if ((sel !== 0 || qs !== 0) && !ket) { $('#tKet').classList.add('err'); return toast('Ada selisih' + (qs ? ' QRIS' : '') + '. Isi catatan penyebabnya.', 'err'); }
