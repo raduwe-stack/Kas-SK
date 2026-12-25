@@ -1978,6 +1978,8 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
         getRows(mon + '-01', mon + '-31', { onFresh: () => { if (S.tab === 'report' && S.month === mon) getRows(mon + '-01', mon + '-31').then((x) => { rows = x; drawn = ''; render(); }).catch(() => {}); } }),
         rep ? Promise.resolve(rep) : repP]);
     } catch (e) { if ($('#rBody')) $('#rBody').innerHTML = errBox(e, viewReport); return; }
+    const siapRekap = () => { if (S.tab === 'report') ambilRekap(mon.slice(0, 4)).catch(() => {}); };
+    repP.then(siapRekap, siapRekap);   // setelah laporan selesai, supaya tidak memperlambatnya
     repP.then((nr) => { if (S.tab === 'report' && S.month === mon && JSON.stringify(nr) !== JSON.stringify(rep)) { rep = nr; render(); } }).catch(() => {});
     const render = () => {
     if (S.tab !== 'report' || !$('#rBody') || S.month !== mon) return;
@@ -2045,14 +2047,26 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     if (opex.length) S.charts.push(new C($('#cPie'), { type: 'doughnut', data: { labels: opex.map((x) => x[0]), datasets: [{ data: opex.map((x) => x[1]), backgroundColor: opex.map((_, i) => PALETTE[i % PALETTE.length]), borderWidth: 3, borderColor: '#FFFFFB' }] },
       options: { maintainAspectRatio: false, cutout: '66%', plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => ' ' + c.label + ': ' + rp(c.parsed) } } } } }));
   }
+  /* Rekap tahunan: hasil terakhir langsung tampil lalu diperbarui di belakang; sudah diambil sejak tab Laporan dibuka */
+  const rekJalan = {};
+  function ambilRekap(year, onFresh) {
+    if (rekJalan[year]) return rekJalan[year];
+    const p = apiCached('rekap', { year }, onFresh), lepas = () => { if (rekJalan[year] === p) delete rekJalan[year]; };
+    rekJalan[year] = p; p.then(lepas, lepas);
+    return p;
+  }
   async function openRekap(year) {
     const m = openSheet('<h3>Rekap tahunan ' + esc(year) + '</h3><div id="rkBody">' + skeleton(2) + '</div>');
-    try {
-      const r = await api('rekap', { year });
-      const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-      $('#rkBody', m.el).innerHTML = '<p class="faint" style="font-size:12.5px;margin-top:-6px">Seperti sheet Resume 2024: cost center × bulan, dalam ribuan rupiah. % = terhadap omset setahun.</p><div class="scroll-x"><table class="tbl" style="min-width:900px"><thead><tr><th>Cost center</th>' + mon.map((x) => '<th class="r">' + x + '</th>').join('') + '<th class="r">Total</th><th class="r">%</th></tr></thead><tbody>' +
+    const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    const draw = (r) => {
+      const host = $('#rkBody', m.el); if (!host || !document.body.contains(m.el)) return;
+      const lama = $('.scroll-x', host), x0 = lama ? lama.scrollLeft : 0;
+      host.innerHTML = '<p class="faint" style="font-size:12.5px;margin-top:-6px">Seperti sheet Resume 2024: cost center × bulan, dalam ribuan rupiah. % = terhadap omset setahun.</p><div class="scroll-x"><table class="tbl" style="min-width:900px"><thead><tr><th>Cost center</th>' + mon.map((x) => '<th class="r">' + x + '</th>').join('') + '<th class="r">Total</th><th class="r">%</th></tr></thead><tbody>' +
         r.rows.map((x) => '<tr><td><b>' + esc(x.cc) + '</b> <span class="faint" style="font-size:11px">' + (x.jenis === 'pemasukan' ? 'masuk' : 'keluar') + '</span></td>' + x.bulan.map((v) => '<td class="r num">' + (v ? Math.round(v / 1000).toLocaleString('id-ID') : '') + '</td>').join('') + '<td class="r num"><b>' + Math.round(x.total / 1000).toLocaleString('id-ID') + '</b></td><td class="r num">' + (x.pct * 100).toFixed(1) + '</td></tr>').join('') + '</tbody></table></div>';
-    } catch (e) { $('#rkBody', m.el).innerHTML = errBox(e, () => { m.close(); openRekap(year); }); }
+      if (x0) $('.scroll-x', host).scrollLeft = x0;
+    };
+    try { draw(await ambilRekap(year, draw)); }
+    catch (e) { $('#rkBody', m.el).innerHTML = errBox(e, () => { m.close(); openRekap(year); }); }
   }
 
   /* ---------------- Lainnya ---------------- */
@@ -2148,41 +2162,55 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     });
     draw(); load();
   }
-  async function openKasKecil() {
-    const set = S.master.settings;
-    const m = openSheet('<h3>Kas kecil</h3><div id="kkBody">' + skeleton(2) + '</div>');
-    const load = async () => {
-      try {
-        const from = ymd(addDays(new Date(), -30));
-        const [rows] = await Promise.all([getRows(from, todayStr()), reloadMaster()]);
-        const saldo = (S.master.saldo && S.master.saldo.akun['Kas Kecil']) || 0, kurang = set.saldoKasKecil - saldo;
-        const list = rows.filter((r) => r.akun === 'Kas Kecil').sort(sortTx);
-        $('#kkBody', m.el).innerHTML = '<div class="card hero" style="padding:18px"><div class="label">Saldo dompet</div><div class="big num">' + rp(saldo) + '</div><div class="label">Batas maksimal ' + rp(set.saldoKasKecil) + '</div></div>' +
-          '<div class="field" style="margin-top:14px"><label>Isi ulang dari</label><select class="input" id="kkFrom">' + (S.master.akun || []).filter((a) => a !== 'Kas Kecil').map((a) => '<option value="' + esc(a) + '"' + (a === 'Brankas Owner' ? ' selected' : '') + '>' + esc(a === 'Kedai' ? 'Kedai (uang laci belum disetor)' : a) + ' · saldo ' + rp(a === 'Kedai' ? (S.master.saldo.laci || 0) : (S.master.saldo.akun[a] || 0)) + '</option>').join('') + '<option value="Uang pribadi owner">Uang pribadi owner (tambahan modal)</option></select></div>' +
-          '<div class="field"><label>Nominal isi ulang</label><div class="money"><span>Rp</span><input id="kkNom" inputmode="numeric" placeholder="0" autocomplete="off"></div>' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span class="faint" style="font-size:12.5px" id="kkHint">' + (kurang > 0 ? 'Maksimal bisa diisi ' + rp(kurang) : 'Saldo sudah mencapai batas maksimal') + '</span>' + (kurang > 0 ? '<button class="link" id="kkFull" style="background:none;border:0;font-weight:700">Isi penuh</button>' : '') + '</div></div>' +
-          '<div class="field"><label>Tanggal</label><input type="date" class="input" id="kkTgl" value="' + esc(bizToday()) + '" max="' + esc(bizToday()) + '"><div class="faint" style="font-size:12px;margin-top:4px">Ubah bila mencatat isi ulang hari sebelumnya.</div></div>' +
-          '<button class="btn btn-primary" id="kkRefill" disabled>Isi ulang</button>' +
-          '<div class="section-title"><h2>Riwayat 30 hari</h2></div><div class="card" style="padding:4px 12px">' + (list.length ? list.map(txRow).join('') : '<div class="empty">Belum ada</div>') + '</div>';
-        const nomEl = $('#kkNom', m.el), btnR = $('#kkRefill', m.el), hint = $('#kkHint', m.el);
-        const updR = () => {
-          const n = Number(digits(nomEl.value)), over = n > kurang;
-          btnR.disabled = !(n > 0) || over;
-          btnR.textContent = n > 0 ? 'Isi ulang ' + rp(n) : 'Isi ulang';
-          hint.className = over ? 'down' : 'faint'; hint.style.fontSize = '12.5px';
-          hint.textContent = over ? 'Melebihi batas maksimal. Maksimal ' + rp(Math.max(0, kurang)) : kurang > 0 ? 'Maksimal bisa diisi ' + rp(kurang) : 'Saldo sudah mencapai batas maksimal';
-        };
-        nomEl.oninput = () => { nomEl.value = fmtDigits(nomEl.value); updR(); };
-        const full = $('#kkFull', m.el); if (full) full.onclick = () => { nomEl.value = fmtDigits(kurang); updR(); };
-        btnR.onclick = async (e) => {
-          const n = Number(digits(nomEl.value)); if (!(n > 0) || n > kurang) return;
-          const src = $('#kkFrom', m.el).value, tg = $('#kkTgl', m.el).value;
-          if (!await confirmBox('Isi ulang kas kecil?', rp(n) + (src === 'Uang pribadi owner' ? ' dari uang pribadi owner (dicatat sebagai tambahan modal)' : ' diambil dari ' + src) + ' ke dompet kas kecil' + (tg !== bizToday() ? ', tanggal ' + dayLabel(tg) : '') + '.', 'Isi ulang')) return;
-          busy(e.currentTarget, true);
-          try { await api('refillPettyCash', { id: newId(), dari: src, nominal: n, tanggal: tg }); toast('Kas kecil diisi ' + rp(n), 'ok'); invalidate(); load(); }
-          catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err'); }
-        };
-      } catch (e) { $('#kkBody', m.el).innerHTML = errBox(e, load); }
+  /* Kas kecil: saldo & riwayat terakhir langsung tampil; tombol isi ulang menunggu saldo terbaru supaya tidak melebihi batas */
+  function openKasKecil() {
+    const from = ymd(addDays(new Date(), -30));
+    const m = openSheet('<h3>Kas kecil</h3><div id="kkBody"></div>', { guard: true });
+    const ada = () => document.body.contains(m.el), maks = () => S.master.settings.saldoKasKecil;
+    const saldo = () => (S.master.saldo && S.master.saldo.akun['Kas Kecil']) || 0;
+    let rows = null, siap = false, gagal = false, proses = false;
+    $('#kkBody', m.el).innerHTML = '<div class="card hero" style="padding:18px"><div class="label">Saldo dompet</div><div class="big num" id="kkSaldo"></div><div class="label" id="kkMaks"></div></div>' +
+      '<div class="field" style="margin-top:14px"><label>Isi ulang dari</label><select class="input" id="kkFrom"></select></div>' +
+      '<div class="field"><label>Nominal isi ulang</label><div class="money"><span>Rp</span><input id="kkNom" inputmode="numeric" placeholder="0" autocomplete="off"></div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><span class="faint" style="font-size:12.5px" id="kkHint"></span><button class="link" id="kkFull" style="background:none;border:0;font-weight:700">Isi penuh</button></div></div>' +
+      '<div class="field"><label>Tanggal</label><input type="date" class="input" id="kkTgl" value="' + esc(bizToday()) + '" max="' + esc(bizToday()) + '"><div class="faint" style="font-size:12px;margin-top:4px">Ubah bila mencatat isi ulang hari sebelumnya.</div></div>' +
+      '<button class="btn btn-primary" id="kkRefill" disabled>Isi ulang</button>' +
+      '<div class="section-title"><h2>Riwayat 30 hari</h2></div><div id="kkList">' + skeleton(2) + '</div>';
+    const nomEl = $('#kkNom', m.el), btnR = $('#kkRefill', m.el), hint = $('#kkHint', m.el), dari = $('#kkFrom', m.el), full = $('#kkFull', m.el);
+    const updR = () => {
+      if (proses) return;
+      const kurang = maks() - saldo(), n = Number(digits(nomEl.value)), over = n > kurang;
+      btnR.disabled = !siap || !(n > 0) || over;
+      btnR.textContent = n > 0 ? 'Isi ulang ' + rp(n) : 'Isi ulang';
+      hint.className = over || gagal ? 'down' : 'faint'; hint.style.fontSize = '12.5px';
+      hint.textContent = gagal ? 'Saldo terbaru belum bisa diambil. Cek koneksi internet.' : !siap ? 'Memeriksa saldo terbaru…' : over ? 'Melebihi batas maksimal. Maksimal ' + rp(Math.max(0, kurang)) : kurang > 0 ? 'Maksimal bisa diisi ' + rp(kurang) : 'Saldo sudah mencapai batas maksimal';
+      full.classList.toggle('hidden', !gagal && (!siap || kurang <= 0)); full.textContent = gagal ? 'Coba lagi' : 'Isi penuh';
+    };
+    // hanya angka & pilihan yang diperbarui; nominal yang sedang diketik tidak disentuh
+    const segar = () => {
+      if (!ada()) return;
+      const pilih = dari.value || 'Brankas Owner', sd = S.master.saldo || { akun: {} };
+      $('#kkSaldo', m.el).textContent = rp(saldo()); $('#kkMaks', m.el).textContent = 'Batas maksimal ' + rp(maks());
+      const opt = (S.master.akun || []).filter((a) => a !== 'Kas Kecil').map((a) => [a, (a === 'Kedai' ? 'Kedai (uang laci belum disetor)' : a) + ' · saldo ' + rp(a === 'Kedai' ? (sd.laci || 0) : (sd.akun[a] || 0))]).concat([['Uang pribadi owner', 'Uang pribadi owner (tambahan modal)']]);
+      if (document.activeElement !== dari) dari.innerHTML = optHTML(opt, pilih);
+      if (rows) { const list = rows.filter((r) => r.akun === 'Kas Kecil').sort(sortTx); $('#kkList', m.el).innerHTML = '<div class="card" style="padding:4px 12px">' + (list.length ? list.map(txRow).join('') : '<div class="empty">Belum ada</div>') + '</div>'; }
+      updR();
+    };
+    const load = () => {
+      siap = false; gagal = false; segar();
+      const ambil = () => getRows(from, todayStr(), { onFresh: ambil }).then((x) => { rows = x; segar(); });
+      ambil().catch((e) => { if (ada() && !rows) $('#kkList', m.el).innerHTML = errBox(e, load); });
+      reloadMaster().then((ok) => { siap = ok; gagal = !ok; segar(); });
+    };
+    nomEl.oninput = () => { nomEl.value = fmtDigits(nomEl.value); updR(); };
+    full.onclick = () => { if (gagal) return load(); nomEl.value = fmtDigits(maks() - saldo()); m.kotor(); updR(); };
+    btnR.onclick = async () => {
+      const n = Number(digits(nomEl.value)); if (!siap || !(n > 0) || n > maks() - saldo()) return;
+      const src = dari.value, tg = $('#kkTgl', m.el).value;
+      if (!await confirmBox('Isi ulang kas kecil?', rp(n) + (src === 'Uang pribadi owner' ? ' dari uang pribadi owner (dicatat sebagai tambahan modal)' : ' diambil dari ' + src) + ' ke dompet kas kecil' + (tg !== bizToday() ? ', tanggal ' + dayLabel(tg) : '') + '.', 'Isi ulang')) return;
+      proses = true; busy(btnR, true);
+      try { await api('refillPettyCash', { id: newId(), dari: src, nominal: n, tanggal: tg }); toast('Kas kecil diisi ' + rp(n), 'ok'); busy(btnR, false); proses = false; nomEl.value = ''; m.bersih(); invalidate(); S.perluGambar = true; load(); }
+      catch (ex) { busy(btnR, false); proses = false; updR(); toast(ex.message, 'err'); }
     };
     load();
   }
