@@ -829,3 +829,14 @@ body.fx1 #kopi i:nth-of-type(2) { animation-delay: .6s; } body.fx1 #kopi i:nth-o
 .tbl.stk th:first-child { width: 186px; } .tbl.stk th:nth-child(2) { width: 92px; }
 .tbl.stk .hps { width: 34px; height: 40px; font-size: 15px; } .tbl.stk .sb-n > span { min-width: 0; overflow-wrap: anywhere; }
 .bl-kv { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 14px; } .bl-kv .input { width: 110px; }
+
+/* v4.4 — satuan beli di form belanja & tanda memperbarui */
+.km { margin: -4px 0 14px; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--line); }
+.km-l { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 6px; }
+.km-c { margin-bottom: 8px; flex-wrap: wrap; }
+.km-x { display: flex; align-items: center; } .km-x > * + * { margin-left: 8px; } .km-x .input { flex: 1; min-width: 0; }
+.km-info { font-size: 13px; margin-top: 8px; } .km-info.down { color: var(--red); font-weight: 600; }
+.km-u { background: none; border: 0; padding: 6px 0 0; font-weight: 700; font-size: 12.5px; }
+.mbr { background: none; border: 0; padding: 0 0 0 6px; font-family: inherit; font-size: 12px; font-weight: 500; letter-spacing: 0; opacity: .6; vertical-align: middle; }
+.mbr.gagal { color: var(--red); opacity: 1; }
+.basi [data-terima], .basi [data-v], .basi [data-op], .basi [data-awal], .basi #soSave, .basi #asBody input, .basi #asBody .btn, .basi [data-hps] { pointer-events: none; opacity: .5; }

@@ -278,21 +278,46 @@
   /* ---------------- API & antrian offline ---------------- */
   const err = (msg, extra) => Object.assign(new Error(msg), extra || {});
   /* Simpanan tampilan di HP: data terakhir tiap fitur tampil seketika, lalu diperbarui di belakang.
-     Dibuang otomatis setiap ada perubahan data dari HP ini. */
+     Setiap ada perubahan data dari HP ini, simpanan halaman yang terkait dibuang; halaman lain ditandai "basi":
+     tetap tampil seketika, tetapi tombol simpannya terkunci sampai data terbaru masuk. */
   const AKSI_BACA = { bootstrap: 1, list: 1, report: 1, shifts: 1, stokBahan: 1, stock: 1, purchases: 1, presensiList: 1, presensiFoto: 1, presensiRekap: 1,
     asetList: 1, kasirUsers: 1, cekNamaBahan: 1, infoBahan: 1, kasirToday: 1, rekap: 1, ping: 1, akunDetail: 1, racikan: 1 };
   const swrMem = {};
   function swrClear() { for (const k in swrMem) delete swrMem[k]; LS.del('swr'); }
-  function apiCached(action, data, onFresh) {
+  const TERKAIT = { presensiVerify: ['presensiList', 'presensiRekap'], confirmDeposit: ['shifts'], openShift: ['shifts'], closeShift: ['shifts'], saveKasirUser: ['kasirUsers'], deleteKasirUser: ['kasirUsers'],
+    saveAset: ['asetList'], opnameAset: ['asetList'], saveOpname: ['stock', 'stokBahan'], tambahBahan: ['stock', 'stokBahan'], jadikanBahan: ['stock', 'stokBahan'], gabungBahan: ['stock', 'stokBahan'], hapusBahan: ['stock', 'stokBahan'], pulihkanBahan: ['stock', 'stokBahan'], saveBahanKat: ['stock', 'stokBahan'] };
+  function swrBasi(action) {
+    for (const k in swrMem) delete swrMem[k];
+    const c = LS.get('swr', {}), T = TERKAIT[action] || [];
+    for (const k in c) { if (T.indexOf(k.split('|')[1]) >= 0) delete c[k]; else c[k].b = 1; }
+    LS.set('swr', c);
+  }
+  /* Tanda kecil di judul jendela: memperbarui… / gagal (ketuk untuk coba lagi) */
+  function tandaBaru(host, txt, ulang) {
+    if (!host) return;
+    const h = $('h3', host), t = $('.mbr', host); if (t) t.remove();
+    if (!txt || !h) return;
+    h.insertAdjacentHTML('beforeend', ' <button type="button" class="mbr' + (ulang ? ' gagal' : '') + '">' + esc(txt) + '</button>');
+    if (ulang) $('.mbr', h).onclick = ulang;
+  }
+  function apiCached(action, data, onFresh, host) {
     const key = (S.role || '') + '|' + action + '|' + JSON.stringify(data || {}), all = LS.get('swr', {}), hit = all[key];
-    const net = () => api(action, data).then((v) => {
-      swrMem[key] = Date.now();
+    const net = () => { const mut = S.mut || 0; return api(action, data).then((v) => {
+      const sah = mut === (S.mut || 0);   // tidak ada perubahan data selagi menunggu
+      if (sah) swrMem[key] = Date.now();
       const js = JSON.stringify(v), c = LS.get('swr', {});
-      if (js.length < 350000) { c[key] = { t: Date.now(), v }; const ks = Object.keys(c).sort((a, b) => c[a].t - c[b].t); while (ks.length > 14) delete c[ks.shift()]; LS.set('swr', c); }
+      if (js.length < 350000) { c[key] = { t: Date.now(), v }; if (!sah) c[key].b = 1; const ks = Object.keys(c).sort((a, b) => c[a].t - c[b].t); while (ks.length > 14) delete c[ks.shift()]; LS.set('swr', c); }
       return { v, berubah: !hit || JSON.stringify(hit.v) !== js };
-    });
+    }); };
     if (!hit) return net().then((x) => x.v);
-    if (!swrMem[key] || Date.now() - swrMem[key] > 8000) net().then((x) => { if (x.berubah && onFresh) onFresh(x.v); }).catch(() => {});
+    if (!swrMem[key] || Date.now() - swrMem[key] > 8000) {
+      const muat = () => {
+        if (host) { host.classList.toggle('basi', !!hit.b); tandaBaru(host, 'memperbarui…'); }
+        net().then((x) => { if (host) { host.classList.remove('basi'); tandaBaru(host); } if (x.berubah && onFresh) onFresh(x.v, !!hit.b); })
+          .catch(() => tandaBaru(host, 'gagal memperbarui · coba lagi', muat));
+      };
+      muat();
+    }
     return Promise.resolve(hit.v);
   }
   async function api(action, data = {}, timeout = 45000) {
@@ -307,7 +332,8 @@
     let j;
     try { j = await res.json(); } catch (e) { throw err('Respons server tidak valid. Periksa URL dan pengaturan deploy.'); }
     if (!j.ok) { if (j.auth) { forceLogout(); throw err(j.error, { auth: true }); } throw err(j.error || 'Gagal memproses.', { user: true }); }
-    if (!AKSI_BACA[action]) { swrClear(); S.mut = (S.mut || 0) + 1; }   // ada perubahan data → simpanan tampilan dibuang
+    if (action === 'login' || action === 'logout') { swrClear(); S.kt = null; LS.del('kt'); }
+    if (!AKSI_BACA[action]) { swrBasi(action); S.mut = (S.mut || 0) + 1; }
     return j;
   }
   const QUEUEABLE = { addSale: 1, addPettyCash: 1, addStaffMeal: 1, addTransaction: 1 };
@@ -400,7 +426,7 @@
     $('#okName', m.el).onclick = () => { S.name = $('#nm', m.el).value.trim().slice(0, 30); LS.set('name', S.name); m.close(); };
   }
   function forceLogout(msg) {
-    S.token = null; S.role = null; LS.del('token'); LS.del('role'); LS.del('exp'); LS.del('reps'); LS.del('swr');
+    S.token = null; S.role = null; LS.del('token'); LS.del('role'); LS.del('exp'); LS.del('reps'); LS.del('swr'); LS.del('kt'); S.kt = null;
     $$('.sheet,.backdrop,.dialog').forEach((x) => x.remove()); document.body.style.overflow = ''; S.sudahPulih = false;
     renderLogin(msg || 'Sesi berakhir. Silakan masukkan PIN lagi.');
   }
@@ -591,7 +617,7 @@
       try {
         if (mode === 'rekap') return drawRekap();
         const md = mode, bl = bulan;
-        const r = await apiCached('presensiList', mode === 'tunggu' ? { status: 'Menunggu' } : { bulan }, () => { if (document.body.contains(m.el) && mode === md && bulan === bl) draw(); });
+        const r = await apiCached('presensiList', mode === 'tunggu' ? { status: 'Menunggu' } : { bulan }, () => { if (document.body.contains(m.el) && mode === md && bulan === bl) draw(); }, m.el);
         url = r.url;
         if (mode === 'tunggu') { S.master.presensiMenunggu = r.list.length; LS.set('master', S.master); }
         body.innerHTML = (mode === 'semua' ? monthNav() : '') + (r.list.length ? r.list.map(card).join('') :
@@ -604,7 +630,7 @@
       body.innerHTML = monthNav() + skeleton(2);
       let rk;
       const bl = bulan;
-      try { rk = await apiCached('presensiRekap', { bulan }, () => { if (document.body.contains(m.el) && mode === 'rekap' && bulan === bl) drawRekap(); }); } catch (e) { body.innerHTML = monthNav() + errBox(e, drawRekap); return; }
+      try { rk = await apiCached('presensiRekap', { bulan }, () => { if (document.body.contains(m.el) && mode === 'rekap' && bulan === bl) drawRekap(); }, m.el); } catch (e) { body.innerHTML = monthNav() + errBox(e, drawRekap); return; }
       if (mode !== 'rekap') return;
       const pc = (v) => (v * 100).toFixed(1).replace('.', ',') + '%';
       body.innerHTML = monthNav() + (rk.karyawan.length ? '<div class="card" style="padding:4px 14px">' +
@@ -1088,16 +1114,30 @@
       doOpen(e.currentTarget, { modal: n, catatan: ket });
     };
   }
+  /* Data shift terakhir di HP ini langsung tampil, lalu diganti angka terbaru dari server */
+  const ktSah = () => {
+    if (!S.kt) S.kt = LS.get('kt', null);
+    return !!(S.kt && S.kt.shift && S.master.shift && S.kt.shift.id === S.master.shift.id);
+  };
   async function loadKasir() {
-    try {
-      const r = await api('kasirToday'); S.kt = r;
-      if (!r.shift && S.master.shift) { S.master.shift = null; await reloadMaster(); return renderKasir(); }
+    const isi = (r, segar) => {
       const t = $('#kTotal'); if (t) { t.textContent = rp(r.cash + r.qris); $('#kSplit').textContent = 'Cash ' + rp(r.cash) + ' · QRIS ' + rp(r.qris) + ' · ' + r.qty + ' item'; }
       const kk = $('#kkSaldo'); if (kk) kk.textContent = rp(r.saldoKasKecil);
       if ($('#kkList')) drawPettyList();
       if ($('#jList')) drawJatahList();
-      if ($('#tutupBody')) drawTutup();
-    } catch (e) { const s = $('#kSplit'); if (s && !e.auth) s.textContent = e.network ? 'Offline' : e.message; }
+      if ($('#tutupBody')) drawTutup(segar);
+    };
+    if (ktSah()) isi(S.kt, false); else S.kt = null;
+    try {
+      const r = await api('kasirToday'); S.kt = r; LS.set('kt', r);
+      if (!r.shift && S.master.shift) { S.master.shift = null; await reloadMaster(); return renderKasir(); }
+      isi(r, true);
+    } catch (e) {
+      if (e.auth) return;
+      const s = $('#kSplit'); if (s) s.textContent = e.network ? 'Offline' : e.message;
+      const tb = $('#tutupBody'); if (!tb) return;
+      const ti = $('#tInfo'); if (ti) { ti.innerHTML = '<span class="down">Angka terbaru belum bisa diambil.</span> <button class="link" id="tUlang" type="button">Coba lagi</button>'; $('#tUlang').onclick = () => { ti.textContent = 'Memeriksa angka terbaru…'; loadKasir(); }; } else tb.innerHTML = errBox(e, kasirTutup);
+    }
   }
   function kasirJual() {
     $('#kView').innerHTML = '<div class="screen" style="padding-bottom:calc(var(--safe-b) + 340px)">' +
@@ -1164,49 +1204,132 @@
       const shiftNow = S.master.shift && x.shift === S.master.shift.id;
       openKasirTx(x, shiftNow ? null : { readOnly: true, list: src });
     });
-    try { r = await api('kasirToday'); S.kt = r; draw(); } catch (e) { $('#stBody', m.el).innerHTML = errBox(e, () => { m.close(); showSalesToday(); }); }
+    if (ktSah()) { r = S.kt; draw(); }
+    try { r = await api('kasirToday'); S.kt = r; LS.set('kt', r); draw(); } catch (e) { if (r) return toast('Belum bisa memperbarui. Daftar mungkin belum terbaru.', 'warn'); $('#stBody', m.el).innerHTML = errBox(e, () => { m.close(); showSalesToday(); }); }
   }
 
 
+  /* ----- Belanja: pilihan item, satuan beli & harga janggal (dipakai Pengeluaran & Kas kecil) ----- */
+  const BB = 'Bahan Baku';
+  /* Daftar item belanja + semua bahan baku terdaftar */
+  function itemBelanja() {
+    const it = S.master.items || [], ada = {}; it.forEach((i) => { ada[String(i.nama).trim().toLowerCase()] = 1; });
+    return it.concat((S.master.bahan || []).filter((b) => !ada[b.nama.toLowerCase()]).map((b) => ({ nama: b.nama, cc: BB, satuan: b.satuan, bahan: true }))).sort((a, b) => abjad(a.nama, b.nama));
+  }
+  const optItem = (L) => L.map((i) => '<option value="' + esc(i.nama) + '"' + (i.bahan ? ' label="Bahan baku · ' + esc(i.satuan) + '"' : '') + '>').join('');
+  const satHalus = (s) => /^(g|gr|gram|ml|cc)$/i.test(String(s || '').trim());
+  const rpSat = (n) => (n < 100 ? 'Rp ' + num(n) : rp(n));
+  const angkaKm = (v) => Number(String(v == null ? '' : v).trim().replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')) || 0;
+  /* Kosong = wajar. Pembanding: harga bahan sekarang; tanpa pembanding, gram/ml di atas Rp 3.000 dianggap janggal. */
+  function hargaJanggal(b, nominal, jumlah) {
+    if (!b || !(nominal > 0) || !(jumlah > 0)) return '';
+    const h = nominal / jumlah, kecil = satHalus(b.satuan), acuan = b.harga > 0 && !(kecil && b.harga > 3000) ? b.harga : 0;
+    if (acuan ? h <= acuan * 3 && h >= acuan / 3 : !(kecil && h > 3000)) return '';
+    return num(jumlah) + ' ' + b.satuan + ' seharga ' + rp(nominal) + ' = ' + rpSat(h) + ' per ' + b.satuan + (acuan ? ', biasanya ' + rpSat(acuan) : '') + '. Periksa lagi jumlah dan satuannya, karena stok & HPP menu ikut salah bila keliru.';
+  }
+  const tanyaHarga = async (b, nominal, jumlah) => { const t = hargaJanggal(b, nominal, jumlah); return !t || confirmBox('Harga janggal, sudah benar?', t, 'Ya, simpan', true); };
+  /* Pilihan "Dibeli per": satuan stok, atau kemasan (Krat, Dus, Kg…) yang otomatis diubah ke satuan stok.
+     o = { jml, sat, nom } elemen input; host = wadah. */
+  function pasangKemasan(host, o) {
+    const lbl = o.jml.closest('.field').querySelector('label');
+    let b = null, k = null, ubah = false;
+    const bawaan = () => { const s = b.satuan.toLowerCase(); return /^(g|gr|gram)$/.test(s) ? { sat: 'Kg', isi: 1000, tetap: true } : s === 'ml' ? { sat: 'Liter', isi: 1000, tetap: true } : null; };
+    const isi = () => { if (!k) return 1; if (!ubah) return k.isi; return angkaKm($('[data-km="a"]', host).value) * angkaKm($('[data-km="b"]', host).value); };
+    const nama = () => { const n = $('[data-km="nama"]', host); return n ? n.value.trim() : k ? k.sat : ''; };
+    const info = () => {
+      const el = $('.km-info', host); if (!el) return;
+      const q = angkaKm(o.jml.value), f = isi(), j = Math.round(q * f * 100) / 100, n = Number(digits(o.nom.value));
+      el.innerHTML = !(j > 0) ? (k && f > 0 ? '1 ' + esc(k.sat || 'kemasan') + ' = <b>' + num(f) + ' ' + esc(b.satuan) + '</b>' : 'Harga sekarang ' + rpSat(b.harga) + ' per ' + esc(b.satuan) + '.')
+        : (k ? num(q) + ' ' + esc(nama() || 'kemasan') + ' = ' : '') + '<b>' + num(j) + ' ' + esc(b.satuan) + '</b>' + (n ? ' · ' + rpSat(n / j) + ' per ' + esc(b.satuan) : '');
+      el.classList.toggle('down', !!hargaJanggal(b, n, j));
+    };
+    const draw = () => {
+      host.classList.toggle('hidden', !b); if (!b) { host.innerHTML = ''; lbl.textContent = 'Jumlah'; return; }
+      const L = [b.beli, bawaan()].filter((x, i, a) => x && !(i && a[0] && a[0].sat.toLowerCase() === x.sat.toLowerCase())), baru = k && !k.sat;
+      o.sat.value = k ? k.sat : b.satuan; o.sat.readOnly = true; lbl.textContent = 'Jumlah' + (k ? k.sat ? ' (' + k.sat + ')' : ' kemasan' : ' (' + b.satuan + ')');
+      host.innerHTML = '<label class="km-l">Dibeli per</label><div class="chips km-c"><button type="button" class="chip' + (!k ? ' on' : '') + '" data-kp="">' + esc(b.satuan) + '</button>' +
+        L.map((x, i) => '<button type="button" class="chip' + (k && k.sat && k.sat.toLowerCase() === x.sat.toLowerCase() ? ' on' : '') + '" data-kp="' + i + '">' + esc(x.sat) + '</button>').join('') +
+        '<button type="button" class="chip' + (baru || (k && k.baru) ? ' on' : '') + '" data-kp="baru">+ Kemasan lain</button></div>' +
+        (k && ubah ? (k.baru ? '<div class="field" style="margin:8px 0"><label>Nama kemasan</label><input class="input sm" data-km="nama" maxlength="20" placeholder="Krat, Dus, Botol, Pack" autocomplete="off" value="' + esc(k.sat) + '"></div>' : '') +
+          '<label class="km-l">Isi 1 <span class="km-n">' + esc(k.sat || 'kemasan') + '</span></label><div class="km-x"><input class="input sm" data-km="a" inputmode="decimal" value="' + (k.a || 1) + '" aria-label="Banyaknya"><span>×</span><input class="input sm" data-km="b" inputmode="decimal" value="' + (k.isi || '') + '" placeholder="390" aria-label="Isi satuan"><span>' + esc(b.satuan) + '</span></div><div class="faint" style="font-size:12px;margin-top:4px">Contoh 12 botol isi 390 ml: 12 × 390.</div>' : '') +
+        '<div class="km-info faint"></div>' + (k && !ubah && !k.tetap ? '<button type="button" class="link km-u">Ubah isi per ' + esc(k.sat) + '</button>' : '');
+      info();
+    };
+    host.addEventListener('click', (e) => {
+      const c = e.target.closest('[data-kp]');
+      if (c) {
+        const v = c.dataset.kp, L = [b.beli, bawaan()].filter((x, i, a) => x && !(i && a[0] && a[0].sat.toLowerCase() === x.sat.toLowerCase()));
+        ubah = v === 'baru'; k = v === '' ? null : v === 'baru' ? { sat: '', isi: '', baru: true } : Object.assign({}, L[+v]);
+        draw(); if (ubah) $('[data-km="nama"]', host).focus(); return;
+      }
+      if (e.target.closest('.km-u')) { ubah = true; draw(); $('[data-km="b"]', host).focus(); }
+    });
+    host.addEventListener('input', (e) => { if (e.target.dataset.km === 'nama') { k.sat = e.target.value.trim(); o.sat.value = k.sat; $('.km-n', host).textContent = k.sat || 'kemasan'; } info(); });
+    o.jml.addEventListener('input', info); o.nom.addEventListener('input', info);
+    return {
+      /** bahan dipilih / dilepas; pakai = langsung memakai satuan beli yang tersimpan */
+      bahan(x, pakai) { if (x === b || (x && b && x.nama === b.nama)) return; b = x || null; ubah = false; k = b && pakai && b.beli ? Object.assign({}, b.beli) : null; draw(); },
+      /** { jumlah, satuan, satuanBeli, ket } dalam satuan stok, atau { salah } */
+      baca() {
+        const q = angkaKm(o.jml.value); if (!b || !k) return { jumlah: q };
+        const f = isi(), sat = nama();
+        if (!sat) return { salah: 'Isi nama kemasan, misalnya Krat' };
+        if (sat.toLowerCase() === b.satuan.toLowerCase()) return { salah: 'Nama kemasan tidak boleh sama dengan ' + b.satuan };
+        if (!(f > 0)) return { salah: 'Isi berapa ' + b.satuan + ' dalam 1 ' + sat };
+        return { jumlah: Math.round(q * f * 100) / 100, satuan: b.satuan, ket: num(q) + ' ' + sat + ' @ ' + num(f) + ' ' + b.satuan, satuanBeli: k.tetap ? null : { sat, isi: f } };
+      }
+    };
+  }
+  /* Satuan beli yang baru dipakai langsung dikenal di HP ini (server menyimpannya permanen) */
+  function ingatSatBeli(nama, sb) {
+    const b = sb && (S.master.bahan || []).find((x) => x.nama.toLowerCase() === nama.toLowerCase());
+    if (b && (S.role === 'owner' || !b.beli)) { b.beli = sb; LS.set('master', S.master); }
+  }
+
   /* ----- Kas kecil (kasir) ----- */
   function pettyForm(prefix) {
-    const items = (S.master.items || []).filter((i) => (S.master.kasKecilCC || []).includes(i.cc));
+    const items = itemBelanja().filter((i) => (S.master.kasKecilCC || []).includes(i.cc));
     return '<div class="field"><label>Nominal</label><div class="money" id="' + prefix + 'MoneyBox"><span>Rp</span><input id="' + prefix + 'Nom" inputmode="numeric" placeholder="0" autocomplete="off"></div></div>' +
-      '<div class="field"><label>Item belanja</label><input class="input" id="' + prefix + 'Nama" list="' + prefix + 'Sugg" placeholder="Contoh: Es Batu" autocomplete="off"><datalist id="' + prefix + 'Sugg">' + items.map((i) => '<option value="' + esc(i.nama) + '">').join('') + '</datalist></div>' +
+      '<div class="field"><label>Item belanja</label><input class="input" id="' + prefix + 'Nama" list="' + prefix + 'Sugg" placeholder="Contoh: Es Batu" autocomplete="off"><datalist id="' + prefix + 'Sugg">' + optItem(items) + '</datalist></div>' +
       '<div class="field"><label>Kategori</label><select class="input" id="' + prefix + 'CC">' + (S.master.kasKecilCC || []).map((c) => '<option>' + esc(c) + '</option>').join('') + '</select></div>' +
       '<div class="row2"><div class="field"><label>Jumlah</label><input class="input" id="' + prefix + 'Jml" inputmode="decimal" value="1"></div><div class="field"><label>Satuan</label><input class="input" id="' + prefix + 'Sat" placeholder="Kg, Pcs"></div></div>' +
-      '<div class="faint hidden" id="' + prefix + 'BahanHint" style="font-size:12.5px;margin:-6px 2px 12px"></div>' +
+      '<div class="km hidden" id="' + prefix + 'Km"></div>' +
       '<div class="field"><label>Foto nota ' + (S.master.settings.fotoWajib ? '(wajib)' : '(opsional)') + '</label><div style="display:flex;gap:12px;align-items:center"><label class="btn btn-ghost btn-sm" style="width:auto;padding:0 16px">📷 Ambil foto<input type="file" accept="image/*" capture="environment" id="' + prefix + 'Foto" hidden></label><img class="photo-prev hidden" id="' + prefix + 'Prev" alt="Nota"></div></div>' +
       '<div class="field"><label>Catatan</label><input class="input" id="' + prefix + 'Ket" maxlength="200" placeholder="Opsional"></div>';
   }
   function bindPettyForm(el, prefix) {
     const bahanBy = Object.fromEntries((S.master.bahan || []).map((b) => [b.nama.toLowerCase(), b]));
-    const itemBy = Object.fromEntries((S.master.items || []).map((i) => [String(i.nama).trim().replace(/\s+/g, ' ').toLowerCase(), i]));
+    const itemBy = Object.fromEntries(itemBelanja().map((i) => [String(i.nama).trim().replace(/\s+/g, ' ').toLowerCase(), i]));
     let foto = '';
     const nom = $('#' + prefix + 'Nom', el);
     nom.oninput = () => { nom.value = fmtDigits(nom.value); };
+    const km = pasangKemasan($('#' + prefix + 'Km', el), { jml: $('#' + prefix + 'Jml', el), sat: $('#' + prefix + 'Sat', el), nom });
     const normK = (x) => String(x || '').trim().replace(/\s+/g, ' ').toLowerCase();
     $('#' + prefix + 'Nama', el).oninput = (e) => {
       const k = normK(e.target.value), it = itemBy[k], b = bahanBy[k];
       const ccSel = $('#' + prefix + 'CC', el), ccOk = it && (S.master.kasKecilCC || []).find((c) => normK(c) === normK(it.cc));
-      if (ccOk) { ccSel.value = ccOk; ccSel.disabled = true; } else ccSel.disabled = false;
-      const sat = $('#' + prefix + 'Sat', el), hint = $('#' + prefix + 'BahanHint', el);
-      if (b) { sat.value = b.satuan; sat.readOnly = true; hint.textContent = 'Bahan baku stok: isi jumlah dalam ' + b.satuan + ' (contoh 1 kg = 1000).'; hint.classList.remove('hidden'); $('#' + prefix + 'Jml', el).value = ''; }
-      else { hint.classList.add('hidden'); if (it && it.satuan) { sat.value = it.satuan; sat.readOnly = true; } else sat.readOnly = false; }
+      if (ccOk) { ccSel.value = ccOk; ccSel.disabled = !it.bahan; } else ccSel.disabled = false;
+      const sat = $('#' + prefix + 'Sat', el);
+      if (b) { $('#' + prefix + 'Jml', el).value = ''; km.bahan(b, true); }
+      else { km.bahan(null); if (it && it.satuan) { sat.value = it.satuan; sat.readOnly = true; } else sat.readOnly = false; }
     };
     $('#' + prefix + 'Foto', el).onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
       try { foto = await compressPhoto(f); const p = $('#' + prefix + 'Prev', el); p.src = foto; p.classList.remove('hidden'); } catch (ex) { toast(ex.message, 'err'); }
     };
-    return () => ({
-      nominal: Number(digits(nom.value)), nama: $('#' + prefix + 'Nama', el).value.trim(), costCenter: $('#' + prefix + 'CC', el).value,
-      jumlah: Number(String($('#' + prefix + 'Jml', el).value).replace(',', '.')) || 0, satuan: $('#' + prefix + 'Sat', el).value.trim(),
-      keterangan: $('#' + prefix + 'Ket', el).value.trim(), foto, isBahan: !!bahanBy[$('#' + prefix + 'Nama', el).value.trim().toLowerCase()]
-    });
+    const read = () => {
+      const x = km.baca(), nama = $('#' + prefix + 'Nama', el).value.trim(), ket = $('#' + prefix + 'Ket', el).value.trim();
+      const d = { nominal: Number(digits(nom.value)), nama, costCenter: $('#' + prefix + 'CC', el).value, jumlah: x.jumlah || 0, satuan: x.satuan || $('#' + prefix + 'Sat', el).value.trim(),
+        keterangan: [ket, x.ket].filter(Boolean).join(' · '), foto, isBahan: !!bahanBy[normK(nama)], salah: x.salah || '' };
+      if (x.satuanBeli) d.satuanBeli = x.satuanBeli;
+      return d;
+    };
+    return read;
   }
   function validatePetty(d) {
     if (!d.nominal) return 'Nominal wajib diisi dan lebih dari 0';
     if (!d.nama) return 'Item belanja wajib diisi';
+    if (d.salah) return d.salah;
     if (d.isBahan && !(d.jumlah > 0)) return 'Jumlah wajib diisi untuk bahan baku';
     if (S.master.settings.fotoWajib && !d.foto) return 'Foto nota wajib dilampirkan';
     return '';
@@ -1220,13 +1343,20 @@
       const d = read(), msg = validatePetty(d);
       if (msg) return toast(msg, 'err');
       if (d.nominal > (S.kt ? S.kt.saldoKasKecil : S.master.saldoKasKecil)) return toast('Saldo kas kecil tidak cukup. Minta owner mengisi ulang.', 'err', 4000);
-      busy(e.currentTarget, true, 'Menyimpan…');
+      const btn = e.currentTarget, nmEl = $('#pNama');
+      if (!d.isBahan && d.costCenter.trim().toLowerCase() === 'bahan baku' && LS.get('beda', []).indexOf(d.nama.toLowerCase()) < 0) {
+        const mp = bahanMirip(d.nama)[0];
+        if (mp && await confirmBox('Apakah maksudnya "' + mp.nama + '"?', '"' + d.nama + '" mirip dengan bahan yang sudah terdaftar. Bila sama, pilih "Ya" lalu periksa jumlahnya.', 'Ya, pakai ' + mp.nama)) { nmEl.value = mp.nama; nmEl.dispatchEvent(new Event('input', { bubbles: true })); comboHide(); $('#pJml').focus(); return; }
+        if (mp) LS.set('beda', LS.get('beda', []).concat(d.nama.toLowerCase()).slice(-50));   // dijawab "Tidak": tidak ditanya lagi di HP ini
+      }
+      if (d.isBahan && !await tanyaHarga((S.master.bahan || []).find((x) => x.nama.toLowerCase() === d.nama.toLowerCase()), d.nominal, d.jumlah)) return;
+      busy(btn, true, 'Menyimpan…');
       try {
-        delete d.isBahan; d.id = newId();
-        const r = await submit('addPettyCash', d);
+        delete d.isBahan; delete d.salah; d.id = newId();
+        const r = await submit('addPettyCash', d); ingatSatBeli(d.nama, d.satuanBeli);
         toast(r.queued ? 'Disimpan di HP, dikirim otomatis nanti.' : 'Belanja ' + rp(d.nominal) + ' tersimpan', r.queued ? 'warn' : 'ok');
         kasirKas();
-      } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
+      } catch (ex) { busy(btn, false); toast(ex.message, 'err', 4500); }
     };
     loadKasir();
   }
@@ -1310,14 +1440,22 @@
     $('#kView').innerHTML = '<div class="screen" id="tutupBody">' + skeleton(3) + '</div>';
     loadKasir();
   }
-  function drawTutup() {
+  function drawTutup(segar) {
     const r = S.kt, set = S.master.settings, P = S.master.pecahan || [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100];
     const cnt = LS.get('denom', {});
     const pend = getQueue().length;
-    const body = $('#tutupBody'); if (!body || body.dataset.ready) return;
+    let body = $('#tutupBody'); if (!body) return;
     const modal0 = (r.shift && r.shift.modal != null) ? r.shift.modal : set.modalLaci;
-    let qmode = r.qris ? '' : 'skip';
-    body.dataset.ready = '1';
+    const sig = JSON.stringify([r.cash, r.qris, r.qty, modal0, pend]);
+    const buka = () => { const b = $('#tSave'), i = $('#tInfo'); if (b) b.disabled = !segar || !!pend; if (i) i.classList.toggle('hidden', !!segar); };
+    if (body.dataset.sig === sig) return buka();
+    let qmode = r.qris ? '' : 'skip', isian = null;
+    if (body.dataset.sig) {   // angka berubah: gambar ulang, isian kasir tetap
+      const sama = JSON.parse(body.dataset.sig)[1] === r.qris;
+      isian = { ket: $('#tKet').value, qm: sama ? $('#tQm').value : '' }; if (sama) qmode = body.dataset.q;
+      const baru = body.cloneNode(false); body.replaceWith(baru); body = baru;
+    }
+    body.dataset.sig = sig; body.dataset.q = qmode;
     body.innerHTML = (pend ? '<div class="alert red">⚠️ Ada ' + pend + ' transaksi belum terkirim. Tekan tombol sinkron di atas sebelum menutup shift.</div>' : '') +
       '<div class="section-title" style="margin-top:0"><h2>Ringkasan penjualan shift</h2><span class="faint" style="font-size:12px">' + esc(dayLabel(bizToday())) + '</span></div>' +
       '<div class="card"><div style="display:flex;justify-content:space-between"><span class="muted">💵 Penjualan Cash</span><b class="num">' + rp(r.cash) + '</b></div>' +
@@ -1339,7 +1477,9 @@
       '<div class="card" style="margin-top:14px"><div style="display:flex;justify-content:space-between"><span class="muted">Total dihitung</span><b class="num" id="tTot"></b></div><div style="display:flex;justify-content:space-between;margin-top:6px"><span class="muted">Selisih</span><b class="num" id="tSel"></b></div>' +
       '<div style="display:flex;justify-content:space-between;margin-top:6px;padding-top:8px;border-top:1px dashed var(--line)"><b>Setoran untuk owner</b><b class="num" id="tSet"></b></div></div>' +
       '<div class="field" style="margin-top:14px"><label>Catatan (wajib jika ada selisih uang laci atau QRIS)</label><textarea class="input" id="tKet" maxlength="300" placeholder="Contoh: kembalian pelanggan kurang 5.000"></textarea></div>' +
-      '<button class="btn btn-primary" id="tSave"' + (pend ? ' disabled' : '') + '>Tutup shift</button>';
+      '<div class="faint" id="tInfo" style="font-size:12.5px;text-align:center;margin-bottom:8px">Memeriksa angka terbaru…</div><button class="btn btn-primary" id="tSave" disabled>Tutup shift</button>';
+    buka();
+    if (isian) { $('#tKet').value = isian.ket; $('#tQm').value = isian.qm; }
     const exp = modal0 + r.cash;
     const calc = () => {
       let tot = 0;
@@ -1358,7 +1498,7 @@
       const m = e.target.closest('[data-dm]'), p = e.target.closest('[data-dp]');
       if (m || p) { const k = (m || p).dataset[m ? 'dm' : 'dp'], inp = $('[data-dn="' + k + '"]', body); inp.value = Math.max(0, (Number(inp.value) || 0) + (m ? -1 : 1)) || ''; calc(); return; }
       const qb = e.target.closest('[data-q]');
-      if (qb) { qmode = qb.dataset.q; $$('#tQc button', body).forEach((x) => x.classList.toggle('on', x === qb)); $('#tQbox').classList.toggle('hidden', qmode !== 'beda'); if (qmode === 'beda') setTimeout(() => $('#tQm').focus(), 50); calc(); return; }
+      if (qb) { qmode = body.dataset.q = qb.dataset.q; $$('#tQc button', body).forEach((x) => x.classList.toggle('on', x === qb)); $('#tQbox').classList.toggle('hidden', qmode !== 'beda'); if (qmode === 'beda') setTimeout(() => $('#tQm').focus(), 50); calc(); return; }
       if (e.target.closest('#tSave')) {
         if (!qmode) { $('#tQc').scrollIntoView({ behavior: 'smooth', block: 'center' }); return toast('Pilih hasil cek QRIS dulu: Cocok, Berbeda, atau Tidak bisa dicek', 'err', 4000); }
         if (qmode === 'beda' && $('#tQm').value.trim() === '') return toast('Isi total QRIS menurut aplikasi merchant', 'err');
@@ -1382,6 +1522,7 @@
         } catch (ex) { busy(btn, false); toast(ex.message, 'err', 4500); }
       }
     });
+    if (qmode && r.qris) { $$('#tQc button', body).forEach((x) => x.classList.toggle('on', x.dataset.q === qmode)); $('#tQbox').classList.toggle('hidden', qmode !== 'beda'); }
     calc();
   }
 
@@ -1862,17 +2003,17 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     const M = S.master, isOut = jenis === 'pengeluaran';
     const ccs = (M.costCenters || []).filter((c) => c.jenis === jenis);
     const bahanBy = Object.fromEntries((M.bahan || []).map((b) => [b.nama.toLowerCase(), b]));
-    let sugg = isOut ? (M.items || []) : (M.menu || []).map((x) => ({ nama: x.nama, cc: x.cc, satuan: x.satuan })).concat([{ nama: 'Bagi hasil snack titipan', cc: 'Bagi Hasil Titipan', satuan: 'Lot' }, { nama: 'Setoran owner (tutup minus)', cc: 'Setoran Owner', satuan: 'Lot' }, { nama: 'Saldo awal', cc: 'Modal', satuan: 'Lot' }]);
+    let sugg = isOut ? itemBelanja() : (M.menu || []).map((x) => ({ nama: x.nama, cc: x.cc, satuan: x.satuan })).concat([{ nama: 'Bagi hasil snack titipan', cc: 'Bagi Hasil Titipan', satuan: 'Lot' }, { nama: 'Setoran owner (tutup minus)', cc: 'Setoran Owner', satuan: 'Lot' }, { nama: 'Saldo awal', cc: 'Modal', satuan: 'Lot' }]);
     let met = edit ? edit.metode : (isOut ? 'Cash' : 'Cash');
     const isKK = edit && edit.jenis === 'Kas Kecil', isSale = edit && edit.jenis === 'Penjualan';
     const akun = isKK ? ['Kas Kecil'] : (M.akun || ['Kedai']).filter((a) => a !== 'Kas Kecil' || !isOut);
     const defAkun = edit ? edit.akun : (isOut ? 'Brankas Owner' : 'Kedai');
     const m = openSheet((edit ? '<h3>Edit ' + esc(edit.jenis.toLowerCase()) + '</h3>' : addSeg(isOut ? 'out' : 'in')) +
       '<div class="field"><label>Nominal</label><div class="money" id="fMoneyBox"><span>Rp</span><input id="fNom" inputmode="numeric" autocomplete="off" placeholder="0" value="' + esc(fmtDigits(edit ? (edit.masuk || edit.keluar) : '')) + '"></div><div class="err-msg hidden" id="eNom"></div></div>' +
-      '<div class="field"><label>' + (isOut ? 'Item / keperluan' : 'Sumber pemasukan') + '</label><input class="input" id="fNama" list="fSugg" autocomplete="off" placeholder="' + (isOut ? 'Contoh: Kopi Robusta, Gaji Karyawan' : 'Contoh: Bagi hasil snack titipan') + '" value="' + esc(edit ? edit.nama : '') + '"><datalist id="fSugg">' + sugg.map((s) => '<option value="' + esc(s.nama) + '">').join('') + '</datalist><div class="err-msg hidden" id="eNama"></div></div>' +
+      '<div class="field"><label>' + (isOut ? 'Item / keperluan' : 'Sumber pemasukan') + '</label><input class="input" id="fNama" list="fSugg" autocomplete="off" placeholder="' + (isOut ? 'Contoh: Kopi Robusta, Gaji Karyawan' : 'Contoh: Bagi hasil snack titipan') + '" value="' + esc(edit ? edit.nama : '') + '"><datalist id="fSugg">' + optItem(sugg) + '</datalist><div class="err-msg hidden" id="eNama"></div></div>' +
       '<div class="field"><label>Kategori (cost center)</label><select class="input" id="fCC"><option value="">— pilih —</option>' + ccs.map((c) => '<option' + (edit && edit.cc === c.nama ? ' selected' : '') + '>' + esc(c.nama) + '</option>').join('') + (edit && edit.cc && !ccs.some((c) => c.nama === edit.cc) ? '<option selected>' + esc(edit.cc) + '</option>' : '') + '</select><div class="err-msg hidden" id="eCC"></div></div>' +
       '<div class="row2"><div class="field"><label>Jumlah</label><input class="input" id="fJml" inputmode="decimal" value="' + esc(edit ? edit.jumlah || 1 : 1) + '"></div><div class="field"><label>Satuan</label><input class="input" id="fSat" value="' + esc(edit ? edit.satuan : '') + '" placeholder="Pcs, Gram, Lot"></div></div>' +
-      '<div class="faint hidden" id="fHint" style="font-size:12.5px;margin:-6px 2px 12px"></div><div class="err-msg hidden" id="eJml" style="margin:-8px 2px 10px"></div>' +
+      '<div class="km hidden" id="fKm"></div><div class="err-msg hidden" id="eJml" style="margin:-8px 2px 10px"></div>' +
       (isOut && !edit ? '<label class="resep-chk hidden" id="fResepBox"><input type="checkbox" id="fResep"><span><b>Jadikan bahan resep</b><br><span class="faint">Masuk stok bahan baku & bisa dipilih di resep. Isi jumlah dalam satuan resep (gram / ml / pcs). Biarkan kosong untuk bahan pendukung seperti es batu atau galon.</span></span></label>' : '') +
       '<div class="field"><label>Metode</label><div class="pay" id="fMet" style="grid-template-columns:repeat(3,1fr)">' + ['Cash', 'QRIS', 'Transfer'].map((x) => '<button data-m="' + x + '" class="' + (x === met ? 'on' : '') + '">' + x + '</button>').join('') + '</div></div>' +
       '<div class="row2"><div class="field"><label>Tanggal</label><input type="date" class="input" id="fTgl" value="' + esc(edit ? edit.tanggal : bizToday()) + '"></div><div class="field"><label>' + (isOut ? 'Dibayar dari akun' : 'Masuk ke akun') + '</label><select class="input" id="fAkun">' + akun.map((a) => '<option' + (defAkun === a ? ' selected' : '') + '>' + esc(a) + '</option>').join('') + '</select></div></div>' +
@@ -1894,17 +2035,18 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     // Item terdaftar: kategori & satuan otomatis dan terkunci; item baru: bebas
     const norm = (x) => String(x || '').trim().replace(/\s+/g, ' ').toLowerCase();
     const ccMatch = (cc) => { const c = ccs.find((x) => norm(x.nama) === norm(cc)); return c ? c.nama : ''; };
-    const lockItem = () => {
+    const km = isOut ? pasangKemasan($('#fKm', el), { jml: $('#fJml', el), sat: $('#fSat', el), nom }) : null;
+    const lockItem = (pilih) => {
       if (isSale) return;
       const it = sugg.find((x) => norm(x.nama) === norm($('#fNama', el).value)), cc = $('#fCC', el), sat = $('#fSat', el);
       const b = isOut ? bahanBy[norm($('#fNama', el).value)] : null;
-      if (it && ccMatch(it.cc)) { cc.value = ccMatch(it.cc); cc.disabled = true; } else cc.disabled = false;
+      if (it && ccMatch(it.cc)) { if (!it.bahan || pilih === true || !cc.value) cc.value = ccMatch(it.cc); cc.disabled = !it.bahan; } else cc.disabled = false;
       if (it && it.satuan && !b) { sat.value = it.satuan; sat.readOnly = true; } else if (!b) sat.readOnly = false;
-      const hint = $('#fItemHint', el); if (hint) hint.classList.toggle('hidden', !it);
+      const hint = $('#fItemHint', el); if (hint) hint.classList.toggle('hidden', !it || !!it.bahan);
     };
     $('#fCC', el).insertAdjacentHTML('afterend', '<div class="faint hidden" id="fItemHint" style="font-size:12px;margin-top:4px">Kategori & satuan mengikuti daftar item. Ubah lewat Lainnya → Daftar item belanja.</div>');
     // muat ulang daftar item terbaru (mis. baru ditambah di sheet)
-    if (isOut && !edit) reloadMaster().then(() => { if (!document.body.contains(el)) return; sugg = S.master.items || []; const dl = $('#fSugg', el); if (dl) dl.innerHTML = sugg.map((x) => '<option value="' + esc(x.nama) + '">').join(''); lockItem(); });
+    if (isOut && !edit) reloadMaster().then(() => { if (!document.body.contains(el)) return; sugg = itemBelanja(); (S.master.bahan || []).forEach((b) => { if (!bahanBy[b.nama.toLowerCase()]) bahanBy[b.nama.toLowerCase()] = b; }); const dl = $('#fSugg', el); if (dl) dl.innerHTML = optItem(sugg); lockItem(); });
     const resepBox = () => {
       const bx = $('#fResepBox', el); if (!bx) return;
       const nm = $('#fNama', el).value.trim(), show = !!nm && !bahanBy[nm.toLowerCase()] && norm($('#fCC', el).value) === 'bahan baku';
@@ -1913,33 +2055,37 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     $('#fCC', el).addEventListener('change', resepBox);
     const applyBahan = () => {
       setTimeout(resepBox, 0);
-      const b = isOut ? bahanBy[$('#fNama', el).value.trim().toLowerCase()] : null, sat = $('#fSat', el), hint = $('#fHint', el);
-      if (b) { sat.value = b.satuan; sat.readOnly = true; hint.textContent = 'Bahan baku stok: isi jumlah dalam ' + b.satuan + '. Harga per ' + b.satuan + ' akan diperbarui otomatis (sekarang ' + rp(b.harga) + ').'; hint.classList.remove('hidden'); }
-      else { sat.readOnly = false; hint.classList.add('hidden'); }
+      const b = isOut ? bahanBy[$('#fNama', el).value.trim().toLowerCase()] : null, sat = $('#fSat', el);
+      if (km) km.bahan(b, !edit || $('#fNama', el).value.trim().toLowerCase() !== String(edit.nama).trim().toLowerCase());
+      if (!b) sat.readOnly = false;
       return b;
     };
     applyBahan();
     setTimeout(lockItem, 0);
+    if (km) { $('#fKm', el).addEventListener('input', () => errOff('Jml')); $('#fKm', el).addEventListener('click', () => errOff('Jml')); $('#fJml', el).addEventListener('input', () => errOff('Jml')); }
     $('#fNama', el).oninput = (e) => {
       errOff('Nama');
       if (isSale) { const mm = (M.menu || []).find((x) => norm(x.nama) === norm(e.target.value)); if (mm) { unit = norm(mm.nama) === norm(edit.nama) ? (edit.harga || edit.masuk / (edit.jumlah || 1)) : mm.harga; $('#fUnit', el).textContent = 'Dihitung otomatis: ' + rp(unit) + ' × jumlah'; saleCalc(); } return; }
-      lockItem();
+      const lama = $('#fJml', el).value;
       if (applyBahan()) $('#fJml', el).value = '';
+      lockItem(true); if (!lama && !$('#fJml', el).value && !bahanBy[norm(e.target.value)]) $('#fJml', el).value = 1;
     };
     $('#fMet', el).onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b) return; met = b.dataset.m; $$('#fMet button', el).forEach((x) => x.classList.toggle('on', x === b)); };
     const ff = $('#fFoto', el); if (ff) ff.onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { foto = await compressPhoto(f); const p = $('#fPrev', el); p.src = foto; p.classList.remove('hidden'); } catch (ex) { toast(ex.message, 'err'); } };
     $('#fSave', el).onclick = async (e) => {
-      const n = Number(digits(nom.value)), b = applyBahan();
+      const btn = e.currentTarget, n = Number(digits(nom.value)), b = applyBahan(), kx = km ? km.baca() : {};
       const data = { jenis, nominal: n, nama: $('#fNama', el).value.trim(), costCenter: $('#fCC', el).value, metode: met, tanggal: $('#fTgl', el).value || bizToday(),
-        akun: $('#fAkun', el).value, jumlah: Number(String($('#fJml', el).value).replace(',', '.')) || (b ? 0 : 1), satuan: $('#fSat', el).value.trim(),
-        invoice: ($('#fInv', el) || {}).value || '', keterangan: ($('#fKet', el) || {}).value || '' };
+        akun: $('#fAkun', el).value, jumlah: (km ? kx.jumlah : Number(String($('#fJml', el).value).replace(',', '.'))) || (b ? 0 : 1), satuan: kx.satuan || $('#fSat', el).value.trim(),
+        invoice: ($('#fInv', el) || {}).value || '', keterangan: [($('#fKet', el) || {}).value || '', kx.ket].filter(Boolean).join(' · ').slice(0, 300) };
+      if (kx.satuanBeli) data.satuanBeli = kx.satuanBeli;
       let resep = !!($('#fResep', el) && $('#fResep', el).checked && !$('#fResepBox', el).classList.contains('hidden'));
       const terdaftar = (S.master.bahan || []).some((x) => x.nama.toLowerCase() === data.nama.toLowerCase());
       if (resep || (isOut && !edit && data.nama && String(data.costCenter).trim().toLowerCase() === 'bahan baku' && !terdaftar)) {
         const mp = bahanMirip(data.nama)[0];
         if (mp && await confirmBox('Apakah maksud Anda "' + mp.nama + '"?', '"' + data.nama + '" mirip dengan bahan yang sudah terdaftar. Pilih "Ya" supaya belanja ini dihitung sebagai ' + mp.nama + ' dan tidak terjadi input 2 kali.', 'Ya, pakai ' + mp.nama)) {
-          data.nama = mp.nama; $('#fNama', el).value = mp.nama; resep = false;
-          if (!data.satuan) data.satuan = mp.satuan;
+          // jumlah yang diketik memakai satuan lama → minta diisi ulang dalam satuan bahan yang benar
+          const ni = $('#fNama', el); ni.value = mp.nama; ni.dispatchEvent(new Event('input', { bubbles: true })); comboHide(); $('#fJml', el).focus();
+          return toast('Isi jumlah ' + mp.nama + ' dalam ' + (mp.beli ? mp.beli.sat : mp.satuan) + ', lalu simpan', 'warn', 4000);
         }
       }
       if (resep) data.bahanResep = true;
@@ -1947,15 +2093,18 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       if (!n) { errOn('Nom', 'Nominal wajib diisi dan lebih dari 0'); bad = true; }
       if (!data.nama) { errOn('Nama', 'Wajib diisi'); bad = true; }
       if (!data.costCenter) { errOn('CC', 'Pilih kategori'); bad = true; }
-      if (b && !(data.jumlah > 0)) { errOn('Jml', 'Jumlah wajib diisi (dalam ' + b.satuan + ')'); bad = true; }
+      if (kx.salah) { errOn('Jml', kx.salah); bad = true; }
+      else if (b && !(data.jumlah > 0)) { errOn('Jml', 'Jumlah wajib diisi (dalam ' + b.satuan + ')'); bad = true; }
       if (resep && (!(Number(String($('#fJml', el).value).replace(',', '.')) > 0) || !data.satuan)) { errOn('Jml', 'Bahan resep: isi jumlah & satuan resep (mis. 750 ml)'); bad = true; }
       if (bad) return toast('Lengkapi data yang ditandai merah', 'err');
-      busy(e.currentTarget, true, 'Menyimpan…');
+      if (isOut && b && !await tanyaHarga(b, n, data.jumlah)) return;
+      busy(btn, true, 'Menyimpan…');
       try {
         if (edit) { data.id = edit.id; await api('update', data); toast('Perubahan tersimpan', 'ok'); }
         else { data.id = newId(); if (foto) data.foto = foto; const r = await submit('addTransaction', data); toast(r.queued ? 'Disimpan di HP, dikirim otomatis nanti.' : (isOut ? 'Pengeluaran ' : 'Pemasukan ') + rp(n) + ' tersimpan', r.queued ? 'warn' : 'ok'); }
-        m.close(); invalidate(); if (b || resep) reloadMaster(); if (resep) toast(data.nama + ' sekarang bahan resep — bisa dipilih di resep', 'ok', 4000); refreshView();
-      } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
+        ingatSatBeli(data.nama, data.satuanBeli);
+        m.close(); invalidate(); if (b || resep || (edit && isOut)) reloadMaster(); if (resep) toast(data.nama + ' sekarang bahan resep — bisa dipilih di resep', 'ok', 4000); refreshView();
+      } catch (ex) { busy(btn, false); toast(ex.message, 'err', 4500); }
     };
     if (!edit) setTimeout(() => nom.focus(), 320);
   }
@@ -2149,7 +2298,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       if (mode === 'tunggu') body.innerHTML = W.length ? W.map((x) => kartu(x, '<span class="pill warn">Belum diterima</span>')).join('') : '<div class="empty"><div class="e">✅</div><b>Tidak ada setoran yang menunggu</b></div>';
       else body.innerHTML = B.map((x) => kartu(x, '<span class="pill ok">Sedang buka</span>')).join('') + (T.length ? '<div class="card" style="padding:0 12px">' + T.map((x) => lipatRow(x.id, esc(dayLabel(x.tanggal)), kasirNm(x) + ' · ' + jam(x) + (x.selisihSetoran ? ' · <span class="' + (x.selisihSetoran < 0 ? 'down' : 'up') + '">' + (x.selisihSetoran < 0 ? 'kurang ' : 'lebih ') + rp(Math.abs(x.selisihSetoran)) + '</span>' : ''), x.status === 'Diterima' ? rp(x.setoranDiterima != null ? x.setoranDiterima : x.setoran) : '<span class="faint">tanpa setoran</span>')).join('') + '</div>' : B.length ? '' : '<div class="empty">Belum ada shift</div>');
     };
-    const load = async () => { try { data = (await apiCached('shifts', { limit: 40 }, (v) => { data = v.shifts; draw(); })).shifts; draw(); } catch (e) { body.innerHTML = errBox(e, load); } };
+    const load = async () => { try { data = (await apiCached('shifts', { limit: 40 }, (v) => { data = v.shifts; draw(); }, m.el)).shifts; draw(); } catch (e) { body.innerHTML = errBox(e, load); } };
     lipat(body, m.el, (k) => { const x = data.find((y) => y.id === k); return x ? '<div style="padding:0 4px 12px">' + rinci(x) + '</div>' : ''; });
     m.el.addEventListener('click', (e) => {
       const sg = e.target.closest('[data-sh]'); if (sg) { mode = sg.dataset.sh; m.el.scrollTop = 0; return draw(); }
@@ -2257,7 +2406,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       const b = $('button', h); if (b) b.onclick = () => openBelum(belumList(), load);
     };
     if (bisaGabung()) reloadMaster().then((ok) => { if (ok) gbBelum(); });
-    const load = async () => { try { show(await apiCached('stokBahan', {}, (v) => { if (document.body.contains(m.el)) show(v); })); } catch (e) { $('#sbBody', m.el).innerHTML = errBox(e, load); } };
+    const load = async () => { try { show(await apiCached('stokBahan', {}, (v) => { if (document.body.contains(m.el)) show(v); }, m.el)); } catch (e) { $('#sbBody', m.el).innerHTML = errBox(e, load); } };
     m.el.addEventListener('click', (e) => { const h = e.target.closest('[data-hps]'); if (h) hapusBahan(h.dataset.hps, h, load); });
     load();
   }
@@ -2301,7 +2450,9 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       'Bahan yang sudah dibeli atau ada di Stok Opname tetapi belum terdaftar muncul di Stok bahan baku, dan bisa didaftarkan sekaligus',
       'Konversi satuan saat mendaftarkan, misalnya 1 Kg = 1000 Gram, supaya stok & HPP tepat',
       'Gabungkan bahan dobel: belanja, stok opname & resep disatukan',
-      'Peringatan nama mirip lebih lengkap, misalnya Gula dengan Gula Pasir atau Creamer dengan Krimer'] },
+      'Peringatan nama mirip lebih lengkap, misalnya Gula dengan Gula Pasir atau Creamer dengan Krimer',
+      'Belanja bisa dicatat per kemasan, misalnya 1 Krat = 4.680 ml; isi per kemasan cukup diatur sekali',
+      'Peringatan bila harga per gram / ml / pcs jauh dari biasanya, dan harga bahan ikut diperbaiki saat belanja diedit atau dihapus'] },
     { v: '4.3', tgl: 'Desember 2026', judul: 'Hapus & arsip bahan, urutan daftar, setoran lebih ringkas', isi: [
       'Bahan salah input bisa dihapus permanen; bahan yang pernah dipakai di resep diarsipkan dan bisa dipulihkan. Selalu ada pemberitahuan resep, stok & belanja sebelum dihapus',
       'Hapus aset memakai konfirmasi; riwayat hitungnya tetap tersimpan',
@@ -2457,7 +2608,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       };
       // data baru dari server hanya ditampilkan bila belum ada angka yang diketik
       const diketik = () => $$('[data-op],[data-awal]', m.el).some((x) => x.value !== x.defaultValue);
-      show(await apiCached('stock', { periode }, (v) => { if (document.body.contains(m.el) && !diketik()) show(v); }));
+      show(await apiCached('stock', { periode }, (v) => { if (document.body.contains(m.el) && !diketik()) show(v); }, m.el));
     } catch (e) { $('#soBody', m.el).innerHTML = errBox(e, () => { m.close(); openStock(periode, kat); }); }
   }
   /* Nama mirip ("Sirup karamel" ≈ "Sirup Caramel") — aturan sama dengan server */
@@ -2684,7 +2835,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       }
     };
     const load = async (cepat) => {
-      data = await (cepat ? apiCached('asetList', {}, (v) => { data = v; if (!data.kategori) data.kategori = []; if (document.body.contains(m.el) && (mode === 'kondisi' || mode === 'riwayat')) draw(); }) : api('asetList', {}));
+      data = await (cepat ? apiCached('asetList', {}, (v, basi) => { data = v; if (!data.kategori) data.kategori = []; if (document.body.contains(m.el) && (basi || mode === 'kondisi' || mode === 'riwayat')) draw(); }, m.el) : api('asetList', {}));
       if (!data.kategori) data.kategori = [];
     };
     m.el.addEventListener('click', (e) => {
@@ -2725,7 +2876,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       body.innerHTML = skeleton(3);
       const p = per.find((x) => x[0] === cur);
       try {
-        const r = await apiCached('purchases', { from: p[2], to: '' }, () => { if (document.body.contains(m.el) && per.find((x) => x[0] === cur) === p) load(); });
+        const r = await apiCached('purchases', { from: p[2], to: '' }, () => { if (document.body.contains(m.el) && per.find((x) => x[0] === cur) === p) load(); }, m.el);
         if (!r.kategori.length) { body.innerHTML = '<div class="empty">Belum ada pembelian pada periode ini</div>'; return; }
         body.innerHTML = '<div class="card hero" style="padding:16px"><div class="label">Total pembelian</div><div class="big num">' + rp(r.total) + '</div><div class="label">' + r.kategori.length + ' kategori</div></div>' + '<div style="height:10px"></div>' + barDaftar({ q: st.q, ph: 'Cari barang…', kat: st.kat, kats: r.kategori.map((c) => c.kategori).sort(abjad), urut: st.urut, opsi: URUT_BELI }) + '<div id="pbL"></div>';
         const gambar = () => {
@@ -3134,7 +3285,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
         try { const r = await api('saveKasirUser', { id: u.id, nama: u.nama, aktif: !u.aktif }); toast(u.nama + (u.aktif ? ' dinonaktifkan' : ' diaktifkan'), 'ok'); draw(r.users); } catch (ex) { tg.disabled = false; toast(ex.message, 'err'); }
       };
     };
-    apiCached('kasirUsers', {}, (v) => { if (document.body.contains(m.el) && !$('.sheet:not(:last-child)')) draw(v.users); }).then((r) => draw(r.users)).catch((e) => { $('#uBody', el).innerHTML = errBox(e, () => { m.close(); openUsers(); }); });
+    apiCached('kasirUsers', {}, (v) => { if (document.body.contains(m.el) && !$('.sheet:not(:last-child)')) draw(v.users); }, m.el).then((r) => draw(r.users)).catch((e) => { $('#uBody', el).innerHTML = errBox(e, () => { m.close(); openUsers(); }); });
   }
   function editUser(u, users, done) {
     const m = openSheet('<h3>' + (u ? 'Ubah kasir' : 'Tambah kasir') + '</h3>' +
