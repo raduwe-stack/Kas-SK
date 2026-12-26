@@ -956,7 +956,7 @@
     const p = LS.get('pos', null); if (!p || p.role !== S.role || Date.now() - p.t > POS_MAKS) return;
     if (['home', 'history', 'report', 'more'].includes(p.tab)) S.tab = p.tab;
     if (['jual', 'kas', 'jatah', 'tutup'].includes(p.ktab)) S.ktab = p.ktab;
-    if (p.hist && typeof p.hist === 'object') Object.assign(S.hist, p.hist);
+    if (p.hist && typeof p.hist === 'object') { Object.assign(S.hist, p.hist); histHariIni(); }
     S.yAwal = p.y || 0;
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') simpanPosisi(); });
@@ -1608,7 +1608,7 @@
     app.innerHTML = '<div id="top"></div><div id="view"></div><nav class="nav"><div class="nav-inner">' +
       navBtn('home', I.home, 'Beranda') + navBtn('history', I.list, 'Riwayat') + '<div><button class="fab" id="fab" aria-label="Tambah Transaksi">' + I.plus + '</button></div>' +
       navBtn('report', I.chart, 'Laporan') + navBtn('more', I.more, 'Lainnya') + '</div></nav>';
-    $('.nav-inner').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
+    $('.nav-inner').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (!b) return; if (b.dataset.tab === 'history') histHariIni(); showTab(b.dataset.tab); });
     $('#fab').onclick = () => openAdd();
     const y = S.yAwal || 0; S.yAwal = 0;
     Promise.resolve(showTab(S.tab)).then(() => { if (y) window.scrollTo(0, y); });
@@ -1867,7 +1867,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     }
     const m = openSheet('<h3>' + RK_TITLE[kind] + '</h3><p class="faint" style="font-size:12.5px;margin-top:-6px">' + esc(periodeTxt) + '</p>' + html +
       '<button class="btn btn-primary" id="rkAll" style="margin-top:14px">Lihat semua transaksinya ›</button>');
-    const go = (f) => { Object.assign(S.hist, { from: r.from, to: r.to, q: '', jenis: '', cc: '', kasir: '', limit: 120, ex: null }, f); m.close(); showTab('history'); };
+    const go = (f) => { Object.assign(S.hist, { from: r.from, to: r.to, q: '', jenis: '', cc: '', kasir: '', limit: 120, ex: null, preset: 'bebas' }, f); m.close(); showTab('history'); };
     m.el.addEventListener('click', (e) => {
       const b = e.target.closest('[data-g]'); if (b) return go(filters[+b.dataset.g]);
       if (e.target.closest('#rkAll')) return go(all);
@@ -1879,7 +1879,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
   /* ---------- Cangkir kopi di sapaan: ketuk untuk info singkat bergantian ---------- */
   const kopiHTML = () => '<button id="kopi" aria-label="Info singkat hari ini"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M17 12h1.2a2.4 2.4 0 0 1 0 4.8H17"/></svg><i></i><i></i><i></i></button>';
   let kopiN = -1, kopiT = 0;
-  const bukaTanggal = (t, jenis) => { Object.assign(S.hist, { from: t, to: t, kasir: '', q: '', jenis: jenis || '', cc: '', ex: null, buka: t }); showTab('history'); };
+  const bukaTanggal = (t, jenis) => { Object.assign(S.hist, { from: t, to: t, kasir: '', q: '', jenis: jenis || '', cc: '', ex: null, buka: t, preset: 'bebas' }); showTab('history'); };
   function kopiDaftar() {
     const hari = bizToday(), kmrn = ymd(addDays(parseYmd(hari), -1)), out = [];
     const jual = (t) => { const c = findCached(t, t); return ((c && c.rows) || []).filter((x) => x.tanggal === t && x.jenis === 'Penjualan'); };
@@ -1953,8 +1953,8 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       '<div class="section-title"><h2>Transaksi terbaru</h2><a href="#" id="seeAll">Lihat semua</a></div><div class="card" style="padding:4px 12px" id="recent">' + (recent.length ? txList(recent) : '<div class="empty"><div class="e">🧾</div>Belum ada transaksi</div>') + '</div>';
     fxIn($('#homeBody'), true); fxSeason(); prefetchReport();
     $('#seeAll').onclick = (e) => { e.preventDefault(); showTab('history'); };
-    $$('[data-tgl]', $('#homeBody')).forEach((b) => { b.onclick = () => { Object.assign(S.hist, { from: b.dataset.tgl, to: b.dataset.tgl, kasir: '', q: '', jenis: '', cc: '', ex: null, buka: b.dataset.tgl }); showTab('history'); }; });
-    $$('[data-ksr]', $('#homeBody')).forEach((b) => { b.onclick = () => { Object.assign(S.hist, { from: r.from, to: r.to, kasir: b.dataset.ksr, q: '', jenis: '', cc: '', ex: null }); showTab('history'); }; });
+    $$('[data-tgl]', $('#homeBody')).forEach((b) => { b.onclick = () => { Object.assign(S.hist, { from: b.dataset.tgl, to: b.dataset.tgl, kasir: '', q: '', jenis: '', cc: '', ex: null, buka: b.dataset.tgl, preset: 'bebas' }); showTab('history'); }; });
+    $$('[data-ksr]', $('#homeBody')).forEach((b) => { b.onclick = () => { Object.assign(S.hist, { from: r.from, to: r.to, kasir: b.dataset.ksr, q: '', jenis: '', cc: '', ex: null, preset: 'bebas' }); showTab('history'); }; });
     $('#recent').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(rows.find((x) => x.id === b.dataset.id), rows); };
     $$('[data-akun]', $('#homeBody')).forEach((b) => { b.onclick = () => openAkun(b.dataset.akun); });
     const g = $('#goShift'); if (g) g.onclick = () => openShifts('tunggu');
@@ -1963,7 +1963,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     const g2 = $('#goShift2'); if (g2) g2.onclick = () => openShifts('terima');
     $$('[data-rk]', $('#homeBody')).forEach((b) => { b.onclick = (e) => { e.stopPropagation(); const k = b.dataset.rk;
       if (k === 'hpp') return openHpp();
-      if (k.startsWith('cc:')) { Object.assign(S.hist, { from: r.from, to: r.to, kasir: '', q: '', jenis: '', cc: k.slice(3), limit: 120, ex: { label: 'Uang keluar', arah: 'out', flow: true } }); return showTab('history'); }
+      if (k.startsWith('cc:')) { Object.assign(S.hist, { from: r.from, to: r.to, kasir: '', q: '', jenis: '', cc: k.slice(3), limit: 120, ex: { label: 'Uang keluar', arah: 'out', flow: true }, preset: 'bebas' }); return showTab('history'); }
       openRincian(k, rows, r); }; });
   }
 
@@ -1974,14 +1974,23 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     const t = parseYmd(bizToday());
     if (k === 'hari') return [ymd(t), ymd(t)];
     if (k === '7') return [ymd(addDays(t, -6)), ymd(t)];
-    if (k === 'bulan') return [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(new Date(t.getFullYear(), t.getMonth() + 1, 0))];
+    if (k === 'bulan') return [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(t)];
     if (k === 'lalu') return [ymd(new Date(t.getFullYear(), t.getMonth() - 1, 1)), ymd(new Date(t.getFullYear(), t.getMonth(), 0))];
     return null;
+  }
+  /* Riwayat dibuka dari menu bawah: tanggal akhir = hari ini (periode pilihan dihitung ulang; tanggal awal manual tetap) */
+  function histHariIni() {
+    const h = S.hist, today = bizToday();
+    h.buka = null;
+    const g = h.preset && h.preset !== 'bebas' ? hpRange(h.preset) : null;
+    if (g) { h.from = g[0]; h.to = g[1]; return; }
+    if (!h.from) { const b = hpRange('bulan'); h.from = b[0]; h.to = b[1]; return; }
+    h.to = today; if (h.from > today) h.from = today;
   }
   const hpCocok = (h) => { const x = HP.find((p) => { const g = hpRange(p[0]); return g && g[0] === h.from && g[1] === h.to; }); return x ? x[0] : 'bebas'; };
   async function viewHistory() {
     topbar('Riwayat', 'Cari & kelola transaksi');
-    const h = S.hist; if (!h.from) Object.assign(h, periodRange());
+    const h = S.hist; if (!h.from) { const b = hpRange('bulan'); h.from = b[0]; h.to = b[1]; h.preset = 'bulan'; }
     const ccs = (S.master.costCenters || []).map((c) => c.nama);
     const nFil = () => (h.cc ? 1 : 0) + (h.kasir ? 1 : 0) + (h.ex ? 1 : 0);
     let fil = !!(h.cc || h.kasir) || hpCocok(h) === 'bebas';
@@ -2023,8 +2032,8 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     $('#hK').onchange = (e) => { h.kasir = e.target.value; drawFil(); draw(); };
     $('#hCC').onchange = (e) => { h.cc = e.target.value; drawFil(); draw(); };
     $('#hJ').onchange = (e) => { h.jenis = e.target.value; draw(); };
-    $('#hP').onchange = (e) => { const g = hpRange(e.target.value); if (!g) { fil = true; return drawFil(); } h.from = g[0]; h.to = g[1]; h.buka = null; $('#hFrom').value = h.from; $('#hTo').value = h.to; load(); };
-    const tgl = () => { h.from = $('#hFrom').value; h.to = $('#hTo').value; h.buka = null; $('#hP').value = hpCocok(h); load(); };
+    $('#hP').onchange = (e) => { const g = hpRange(e.target.value); if (!g) { fil = true; return drawFil(); } h.from = g[0]; h.to = g[1]; h.buka = null; h.preset = e.target.value; $('#hFrom').value = h.from; $('#hTo').value = h.to; load(); };
+    const tgl = () => { h.from = $('#hFrom').value; h.to = $('#hTo').value; h.buka = null; h.preset = 'bebas'; $('#hP').value = hpCocok(h); load(); };
     $('#hFrom').onchange = tgl; $('#hTo').onchange = tgl;
     lipat($('#hList'), null, isiHari, (k) => { h.buka = k; });
     $('#hList').addEventListener('click', (e) => {
