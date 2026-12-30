@@ -532,7 +532,7 @@
     try {
       for (const it of mine) {
         try {
-          const r = await api('presensiKirim', { id: it.id, foto: it.foto, fotoAt: it.fotoAt, jenis: it.jenis || 'Datang' }, 60000);
+          const r = await api('presensiKirim', { id: it.id, foto: it.foto, fotoAt: it.fotoAt, jenis: it.jenis || 'Datang', shiftId: it.shiftId || '' }, 60000);
           if (S.master && S.master.presensi && S.master.presensi.tanggal === it.tanggal) S.master.presensi = Object.assign({}, S.master.presensi, it.jenis === 'Pulang' ? { pulang: true } : { status: r.status, perlu: r.status === 'Ditolak' });
           sent++;
         } catch (e) {
@@ -620,7 +620,9 @@
       };
     };
     const send = async () => {
-      const item = { id: 'PRS' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase(), nama: S.name, fotoAt: shotAt, tanggal: prsBiz(shotAt), foto: shot, jenis };
+      const pi = S.master.presensi || {};
+      const item = { id: 'PRS' + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase(), nama: S.name, fotoAt: shotAt, tanggal: pi.tanggal || prsBiz(shotAt), foto: shot, jenis,
+        shiftId: pulang ? (S.prsShift || pi.shiftId || '') : (S.master.shift && S.master.shift.id) || '' };
       if (!prsQSave(prsQ().concat([item]))) return toast('Memori HP penuh, foto tidak bisa disimpan. Coba lagi.', 'err');
       close();
       const n = await flushPresensi(true);
@@ -642,7 +644,7 @@
   const prsWaktu = (k) => { const a = []; if (k.telat) a.push('<span class="down">terlambat ' + mnt(k.telat) + '</span>'); if (k.lembur) a.push('<span class="up">lembur ' + mnt(k.lembur) + '</span>'); if (k.pulangAwal) a.push('<span class="down">pulang awal ' + k.pulangAwal + '×</span>'); if (k.tanpaPulang) a.push('<span class="faint">tanpa presensi pulang ' + k.tanpaPulang + '×</span>'); return a.length ? '<small class="prs-wk">' + a.join(' · ') + '</small>' : ''; };
   const prsKetCls = (k) => /terlambat|pulang awal|tidak presensi/.test(k || '') ? 'bad' : /lembur|lebih awal/.test(k || '') ? 'good' : '';
   const telatTxt = (m) => m >= 1440 ? Math.floor(m / 1440) + ' hari' : m >= 60 ? Math.floor(m / 60) + ' jam ' + (m % 60 ? m % 60 + ' mnt' : '') : m + ' menit';
-  const prsKode = { '1': ['Hadir', 'ok'], i: ['Izin', 'info'], s: ['Sakit', 'info'], a: ['Tidak hadir', 'bad'] };
+  const prsKode = { '1': ['Hadir', 'ok'], s1: ['Hadir (S1)', 'ok'], s2: ['Hadir (S2)', 'ok'], s3: ['Hadir (S3)', 'ok'], i: ['Izin', 'info'], s: ['Sakit', 'info'], a: ['Tidak hadir', 'bad'] };
   async function openPresensi(tab) {
     let mode = tab || ((S.master.presensiMenunggu || 0) ? 'tunggu' : 'rekap'), bulan = bizToday().slice(0, 7), url = '';
     const m = openSheet('<h3>Presensi karyawan</h3><div class="seg" id="pMode" style="margin-bottom:12px"><button data-pm="tunggu">Menunggu</button><button data-pm="semua">Semua foto</button><button data-pm="rekap">Rekap bulan</button></div><div id="pBody"></div>', { onClose: () => { if (S.role === 'owner' && S.tab === 'home' && !$('.sheet')) viewHome(); } });
@@ -650,10 +652,12 @@
     const monthNav = () => '<div class="prs-month"><button class="icon-btn" data-mon="-1">‹</button><b>' + esc(monthLabel(bulan)) + '</b><button class="icon-btn" data-mon="1"' + (bulan >= bizToday().slice(0, 7) ? ' disabled' : '') + '>›</button></div>';
     const card = (r) => '<div class="card prs-card" data-id="' + esc(r.id) + '"><button class="prs-ph" data-big="' + esc(r.id) + '"><span class="faint">' + (r.dihapus ? 'foto sudah dihapus (lebih dari 3 bulan)' : 'memuat foto…') + '</span></button>' +
       '<div class="prs-info"><div><b>' + esc(r.nama) + '</b> ' + (r.jenis === 'Pulang' ? '<span class="prs-st pul">Pulang</span>' : '<span class="prs-st ' + (r.status === 'Disetujui' ? 'ok' : r.status === 'Ditolak' ? 'bad' : '') + '">' + esc(r.status) + '</span>') + '</div>' +
-      '<div class="faint" style="font-size:13px">' + esc(dayLabel(r.tanggal)) + ' · ' + (r.jenis === 'Pulang' ? 'pulang' : 'datang') + ' <b class="num">' + esc(r.jam) + '</b>' + (r.jadwal ? ' <span class="faint">(jadwal ' + esc(r.jadwal) + ')</span>' : '') + '</div>' +
+      '<div class="faint" style="font-size:13px">' + esc(dayLabel(r.tanggal)) + ' · ' + (r.jenis === 'Pulang' ? 'pulang' : 'datang') + ' <b class="num">' + esc(r.jam) + '</b>' + (r.jadwal ? ' <span class="faint">(jadwal ' + esc(r.jadwal) + ')</span>' : '') + (r.namaShift ? ' · ' + esc(r.namaShift) : '') + '</div>' +
       (r.ket ? '<div class="prs-ket ' + prsKetCls(r.ket) + '">' + esc(r.ket) + '</div>' : '') +
       (r.telat ? '<div class="prs-late">⚠️ terkirim terlambat ' + esc(telatTxt(r.telat)) + ' (jam kirim ' + esc(String(r.kirim).slice(11)) + ')</div>' : '') +
- (r.jenis === 'Pulang' ? '' : '<div class="prs-btns">' + (r.status !== 'Ditolak' ? '<button class="btn btn-ghost btn-sm" data-v="Ditolak">Tolak</button>' : '') + (r.status !== 'Disetujui' ? '<button class="btn btn-primary btn-sm" data-v="Disetujui">Setujui</button>' : '') + '</div>') + '</div></div>';
+ (r.jenis === 'Pulang' ? (r.lemburAju ? '<div class="prs-lb"><span>Lembur disetujui</span><input class="input sm" data-lm inputmode="numeric" value="' + (r.statusLembur === 'Disetujui' && r.lemburSetuju != null ? r.lemburSetuju : r.lemburAju) + '" aria-label="Menit lembur disetujui"><span>mnt</span></div><div class="prs-btns">' +
+   (r.statusLembur !== 'Ditolak' ? '<button class="btn btn-ghost btn-sm" data-lv="Ditolak">Tolak lembur</button>' : '') + '<button class="btn btn-primary btn-sm" data-lv="Disetujui">' + (r.statusLembur === 'Disetujui' ? 'Ubah' : 'Setujui lembur') + '</button></div>' : '')
+   : '<div class="prs-btns">' + (r.status !== 'Ditolak' ? '<button class="btn btn-ghost btn-sm" data-v="Ditolak">Tolak</button>' : '') + (r.status !== 'Disetujui' ? '<button class="btn btn-primary btn-sm" data-v="Disetujui">Setujui</button>' : '') + '</div>') + '</div></div>';
     const loadFotos = async () => {
       const els = $$('.prs-ph', body);
       for (const el of els) {
@@ -677,7 +681,7 @@
         if (mode === 'tunggu') { S.master.presensiMenunggu = r.list.length; LS.set('master', S.master); }
         body.innerHTML = (mode === 'semua' ? monthNav() : '') + (r.list.length ? r.list.map(card).join('') :
           '<div class="empty"><div class="e">' + (mode === 'tunggu' ? '✅' : '📷') + '</div><b>' + (mode === 'tunggu' ? 'Tidak ada presensi yang menunggu' : 'Belum ada foto presensi bulan ini') + '</b></div>') +
-          (mode === 'tunggu' && r.list.length ? '<p class="faint" style="font-size:12px;margin:8px 2px 0">Hadir dihitung setelah kamu tekan <b>Setujui</b>. Ketuk foto untuk memperbesar.</p>' : '');
+          (mode === 'tunggu' && r.list.length ? '<p class="faint" style="font-size:12px;margin:8px 2px 0">Hadir dihitung setelah kamu tekan <b>Setujui</b>. Lembur masuk rekap setelah disetujui; menitnya boleh diubah. Ketuk foto untuk memperbesar.</p>' : '');
         loadFotos();
       } catch (e) { body.innerHTML = errBox(e, draw); }
     };
@@ -692,6 +696,7 @@
         '<div class="prs-row head"><span>Nama</span><span>Hadir</span><span>I</span><span>S</span><span>A</span></div>' +
         rk.karyawan.map((k, i) => '<button class="prs-row" data-k="' + i + '"><span><b>' + esc(k.nama) + '</b><small class="faint">' + pc(k.persen) + ' dari total hadir</small>' + prsWaktu(k) + '</span><b class="num up">' + k.hadir + '</b><span class="num">' + k.izin + '</span><span class="num">' + k.sakit + '</span><span class="num down">' + k.alpa + '</span></button>').join('') + '</div>' :
         '<div class="empty"><div class="e">📋</div><b>Belum ada data bulan ini</b></div>') +
+        (rk.jadwal && rk.jadwal.shift && rk.jadwal.shift.length ? '<p class="faint" style="font-size:12px;margin:10px 2px 0">Jadwal shift: ' + esc(rk.jadwal.shift.join(' · ')) + ' · toleransi terlambat ' + rk.jadwal.toleransi + ' mnt · lembur setelah ' + rk.jadwal.lembur + ' mnt (perlu persetujuan). Kode S1/S2/S3 = shift yang dikerjakan.</p>' : '') +
         (rk.jadwal && rk.jadwal.masuk ? '<p class="faint" style="font-size:12px;margin:10px 2px 0">Jadwal ' + esc(rk.jadwal.masuk) + '–' + esc(rk.jadwal.pulang || '?') + ' · toleransi terlambat ' + rk.jadwal.toleransi + ' mnt · lembur dihitung setelah ' + rk.jadwal.lembur + ' mnt. Ubah di Pengaturan usaha.</p>' : '<p class="faint" style="font-size:12px;margin:10px 2px 0">⚠️ Jam kerja belum diatur, jadi terlambat & lembur belum dihitung. Atur di Lainnya → Pengaturan usaha → Jadwal kerja.</p>') +
         '<p class="faint" style="font-size:12px;margin:10px 2px">I = izin, S = sakit, A = tidak hadir. Izin & sakit diketik owner di sheet <b>' + esc(rk.sheet) + '</b> (huruf i atau s); aplikasi tidak menimpanya. Ketuk nama untuk rincian & PDF.</p>' +
         '<a class="btn btn-ghost" style="text-decoration:none" href="' + esc(rk.url) + '" target="_blank" rel="noopener">📄 Buka spreadsheet Presensi SK</a>';
@@ -701,6 +706,18 @@
       const pm = e.target.closest('[data-pm]'); if (pm) { mode = pm.dataset.pm; return draw(); }
       const mo = e.target.closest('[data-mon]'); if (mo) { const d = parseYmd(bulan + '-01'); d.setMonth(d.getMonth() + Number(mo.dataset.mon)); bulan = ymd(d).slice(0, 7); return mode === 'rekap' ? drawRekap() : draw(); }
       const big = e.target.closest('[data-big]'); if (big && prsFotoCache[big.dataset.big]) { openSheet('<img src="' + prsFotoCache[big.dataset.big] + '" alt="Foto presensi" style="width:100%;border-radius:14px">'); return; }
+      const lv = e.target.closest('[data-lv]');
+      if (lv) {   // v4.6: persetujuan lembur (menit boleh diubah)
+        const c = lv.closest('.prs-card'), mnt = digits($('[data-lm]', c).value);
+        busy(lv, true);
+        try {
+          const r = await api('presensiLembur', { id: c.dataset.id, status: lv.dataset.lv, menit: mnt });
+          S.master.presensiMenunggu = r.pending; LS.set('master', S.master);
+          toast(lv.dataset.lv === 'Disetujui' ? 'Lembur ' + mnt + ' mnt disetujui' : 'Lembur ditolak', 'ok');
+          if (mode === 'tunggu') { c.remove(); if (!$('.prs-card', body)) draw(); } else draw();
+        } catch (e2) { busy(lv, false); toast(e2.message, 'err', 4000); }
+        return;
+      }
       const vb = e.target.closest('[data-v]'); if (!vb) return;
       const c = vb.closest('.prs-card'), id = c.dataset.id;
       busy(vb, true);
@@ -1120,27 +1137,89 @@
     putar(!!S.putar); $('#kSync').onclick = () => segarkan(renderKasir);
     const nav = $('.nav-inner'); if (nav) nav.onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { S.ktab = b.dataset.k; renderKasir(); } };
     if (!sh) return kasirNoShift();
-    const jam = new Date().getHours(), jg = S.master.jamGantiHari || 5;
-    if (jam >= jg - 2 && jam < jg) {
-      const w = document.createElement('div'); w.className = 'auto-warn';
-      w.innerHTML = '⏰ <b>Shift akan ditutup otomatis jam 0' + jg + '.00.</b> Tutup shift sekarang supaya uang laci dihitung.';
-      $('#kView').before(w);
+    const set0 = S.master.settings;
+    if (S.master.fitur46) {   // v4.6: peringatan 60 menit sebelum tutup otomatis (jam selesai shift + toleransi)
+      if (sh.jadwalSelesai && set0.tutupOtomatis !== false) {
+        const batas = parseWaktu(sh.jadwalSelesai) + (set0.tutupToleransi || 0) * 60e3, sisa = batas - srvNow();
+        if (sisa < 60 * 60e3) { const w = document.createElement('div'); w.className = 'auto-warn'; w.innerHTML = '⏰ <b>Shift akan ditutup otomatis jam ' + jamDari(batas) + '.</b> Tutup shift atau lanjut shift berikutnya supaya uang laci dihitung.'; $('#kView').before(w); }
+      }
+    } else {
+      const jam = new Date().getHours(), jg = S.master.jamGantiHari || 5;
+      if (jam >= jg - 2 && jam < jg) {
+        const w = document.createElement('div'); w.className = 'auto-warn';
+        w.innerHTML = '⏰ <b>Shift akan ditutup otomatis jam 0' + jg + '.00.</b> Tutup shift sekarang supaya uang laci dihitung.';
+        $('#kView').before(w);
+      }
     }
     ({ jual: kasirJual, kas: kasirKas, jatah: kasirJatah, tutup: kasirTutup })[S.ktab]();
   }
   function autoCloseCard() {
     const a = S.master.autoClosed; if (!a) return '';
-    const key = 'autoSeen_' + a.tanggal;
-    if (!LS.get(key, false)) { LS.set(key, true); setTimeout(() => confirmBox('Shift ditutup otomatis', 'Shift ' + dayLabel(a.tanggal) + ' belum ditutup sampai jam 0' + (S.master.jamGantiHari || 5) + '.00, jadi ditutup otomatis oleh sistem. Uang laci belum dihitung. Hitung uang laci dan laporkan setoran ' + rp(a.setoran) + ' ke owner.', 'Mengerti', false, true), 300); }
+    if (a.dihitung) return '';
+    const jamT = String(a.ditutup || '').slice(11, 16) || ('0' + (S.master.jamGantiHari || 5) + '.00');
+    const key = 'autoSeen_' + (a.id || a.tanggal);
+    if (!LS.get(key, false)) { LS.set(key, true); setTimeout(() => confirmBox('Shift ditutup otomatis', 'Shift ' + dayLabel(a.tanggal) + ' belum ditutup sampai jam ' + jamT + ', jadi ditutup otomatis oleh sistem. Uang laci belum dihitung. Hitung uang laci' + (a.id ? ' lewat tombol "Hitung laci susulan"' : '') + ' dan laporkan setoran ' + rp(a.setoran) + ' ke owner.', 'Mengerti', false, true), 300); }
+    const milikku = a.id && S.master.fitur46 && (!a.kasir || a.kasir === 'Kasir - ' + S.name);
+    setTimeout(() => {
+      const b = $('#acLaci'); if (b) b.onclick = () => laciSusulan(a);
+      const p = $('#acPul'); if (p) p.onclick = () => { S.prsShift = a.id; openPresensiCam('Pulang'); };
+    }, 0);
+    const pr = S.master.presensi;
     return '<div class="card" style="margin-bottom:14px;border:1.5px solid #f59e0b;background:#fffbeb"><b>⚠️ Shift ' + esc(dayLabel(a.tanggal)) + ' ditutup otomatis</b>' +
-      '<div class="muted" style="font-size:13.5px;margin-top:6px">Shift belum ditutup sampai jam 0' + (S.master.jamGantiHari || 5) + '.00, jadi sistem menutupnya otomatis. <b>Uang laci belum dihitung.</b> Hitung uang laci, lalu laporkan ke owner.</div>' +
+      '<div class="muted" style="font-size:13.5px;margin-top:6px">Shift belum ditutup sampai jam ' + esc(jamT) + ', jadi sistem menutupnya otomatis. <b>Uang laci belum dihitung.</b> Hitung uang laci, lalu laporkan ke owner.</div>' +
+      (milikku ? '<button class="btn btn-primary btn-sm" id="acLaci" style="margin-top:10px">Hitung laci susulan</button>' : '') +
+      (milikku && pr && !pr.pulang ? '<button class="btn btn-ghost btn-sm" id="acPul" style="margin-top:8px">🏁 Presensi pulang</button>' : '') +
       '<div style="display:flex;justify-content:space-between;margin-top:8px;font-size:13.5px"><span class="muted">Setoran seharusnya (Cash)</span><b class="num">' + rp(a.setoran) + '</b></div>' +
       '<div style="display:flex;justify-content:space-between;margin-top:4px;font-size:13.5px"><span class="muted">QRIS</span><b class="num">' + rp(a.qris) + '</b></div></div>';
+  }
+  /* v4.6: hitung laci susulan untuk shift yang ditutup otomatis */
+  function laciSusulan(a) {
+    const P = S.master.pecahan || [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100];
+    const m = openSheet('<h3>Hitung laci susulan</h3><p class="faint" style="font-size:12.5px;margin-top:-6px">Shift ' + esc(dayLabel(a.tanggal)) + '. Uang yang seharusnya ada di laci <b>' + rp(a.seharusnya || 0) + '</b> (modal + penjualan cash).</p>' +
+      '<div class="card" style="padding:6px 14px">' + P.map((p) => '<div class="ls-row"><span>' + rp(p) + '</span><input class="input sm" inputmode="numeric" data-lp="' + p + '" placeholder="0"><b class="num" data-lt="' + p + '"></b></div>').join('') + '</div>' +
+      '<div class="card" style="margin-top:10px;padding:10px 14px"><div style="display:flex;justify-content:space-between"><span class="muted">Total dihitung</span><b class="num" id="lsTot">Rp 0</b></div><div style="display:flex;justify-content:space-between;margin-top:6px"><span class="muted">Selisih</span><b class="num" id="lsSel">–</b></div></div>' +
+      '<div class="field" style="margin-top:10px"><label>Catatan (wajib bila ada selisih)</label><textarea class="input" id="lsKet" maxlength="300"></textarea></div><button class="btn btn-primary" id="lsGo">Simpan hitungan laci</button>', { guard: true });
+    const tot = () => P.reduce((t, p) => t + (Number($('[data-lp="' + p + '"]', m.el).value) || 0) * p, 0);
+    m.el.addEventListener('input', (e) => { if (!e.target.dataset.lp) return; e.target.value = digits(e.target.value); m.kotor();
+      const p = +e.target.dataset.lp; $('[data-lt="' + p + '"]', m.el).textContent = e.target.value ? rp(p * e.target.value) : '';
+      const t = tot(), d = t - (a.seharusnya || 0); $('#lsTot', m.el).textContent = rp(t); $('#lsSel', m.el).innerHTML = '<span class="' + (d === 0 ? 'up' : 'down') + '">' + (d === 0 ? 'Pas' : rp(d)) + '</span>'; });
+    $('#lsGo', m.el).onclick = async (e) => {
+      const pec = {}; P.forEach((p) => { const n = Number($('[data-lp="' + p + '"]', m.el).value) || 0; if (n) pec[p] = n; });
+      const t = tot(), ket = $('#lsKet', m.el).value.trim();
+      if (!t) return toast('Isi jumlah uang di laci', 'err');
+      if (t !== (a.seharusnya || 0) && !ket) return toast('Ada selisih. Isi catatan penyebabnya', 'err');
+      busy(e.currentTarget, true, 'Menyimpan…');
+      try {
+        const r = await api('laciSusulan', { shiftId: a.id, pecahan: pec, catatan: ket });
+        m.bersih(); m.close(); S.master.autoClosed = Object.assign({}, a, { dihitung: true }); LS.set('master', S.master);
+        toast('Laci tersimpan. Setoran untuk owner ' + rp(r.setoran), 'ok', 4500); renderKasir();
+      } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
+    };
+  }
+  /* jadwal shift (v4.6): pilihan saat buka shift dihitung di HP dengan aturan yang sama dengan server */
+  const parseWaktu = (t) => { const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(String(t || '')); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 7, +m[5]) : 0; };
+  const jamDari = (ms) => { const d = new Date(ms + 7 * 36e5); return ('0' + d.getUTCHours()).slice(-2) + '.' + ('0' + d.getUTCMinutes()).slice(-2); };
+  function shiftOpsi() {
+    const set = S.master.settings || {}, now = srvNow(), awal = (set.shiftBukaAwal == null ? 30 : set.shiftBukaAwal) * 60e3;
+    const w = new Date(now + 7 * 36e5), y = w.getUTCFullYear(), mo = w.getUTCMonth(), dd = w.getUTCDate();
+    return (set.shiftJadwal || []).filter((x) => x.aktif !== false && x.mulai && x.selesai).map((x) => {
+      let pilih = null;
+      [-1, 0, 1].forEach((off) => {
+        const [mh, mm] = x.mulai.split(':').map(Number), [sh, sm] = x.selesai.split(':').map(Number);
+        const mu = Date.UTC(y, mo, dd + off, mh - 7, mm); let se = Date.UTC(y, mo, dd + off, sh - 7, sm); if (se <= mu) se += 864e5;
+        const jalan = now >= mu - awal && now < se, jarak = jalan ? -1 : Math.abs(mu - now);
+        if (!pilih || jarak < pilih.jarak) pilih = { no: x.no, nama: x.nama, mulai: x.mulai, selesai: x.selesai, jalan, jarak, mu };
+      });
+      return pilih;
+    });
   }
   function kasirNoShift() {
     const last = LS.get('lastClose', null);
     const set = S.master.settings;
-    if (S.master.closedToday) {
+    const opsi = S.master.fitur46 ? shiftOpsi() : [], pakaiShift = opsi.length > 0, bebas = set.shiftPilih === 'bebas';
+    // bawaan: shift berjalan yang mulainya paling akhir (17.45: Malam 18.00, bukan Pagi yang hampir selesai)
+    let pilihNo = (opsi.filter((x) => x.jalan).sort((a, b) => b.mu - a.mu)[0] || {}).no || 0;
+    if (S.master.closedToday && !pakaiShift) {
       $('#kView').innerHTML = '<div class="screen"><div class="card big-cta"><div class="ic">🌙</div><h2 style="margin:4px 0 0">Shift hari ini sudah ditutup</h2>' +
         '<div class="muted">Ditutup pukul ' + esc(S.master.closedToday) + '. Shift hanya sekali sehari.' + (last && last.tanggal === bizToday() ? '<br>Setoran untuk owner: <b class="num">' + rp(last.setoran) + '</b>' : '') + '</div>' +
         '<div class="faint" style="font-size:12.5px">Kalau memang perlu buka lagi, minta owner membuka shift tambahan, lalu tekan tombol sinkron di atas.</div></div></div>';
@@ -1148,6 +1227,8 @@
     }
     $('#kView').innerHTML = '<div class="screen">' + autoCloseCard() +
       (last && last.tanggal === bizToday() ? '<div class="card" style="margin-bottom:14px"><b>Shift hari ini sudah ditutup ✓</b><div class="muted" style="font-size:13.5px;margin-top:6px">Setoran untuk owner: <b class="num">' + rp(last.setoran) + '</b> · QRIS ' + rp(last.qris) + (last.selisih ? ' · selisih <span class="' + (last.selisih > 0 ? 'up' : 'down') + '">' + rp(last.selisih) + '</span>' : '') + '</div></div>' : '') +
+      (pakaiShift ? '<div class="section-title"><h2>Pilih shift</h2></div><div class="card" style="padding:4px 14px;margin-bottom:14px" id="shPick">' + opsi.map((x) => '<button class="sh-opt' + (x.no === pilihNo ? ' on' : '') + '" data-sn="' + x.no + '"' + (!x.jalan && !bebas ? ' disabled' : '') + '><span><b>' + esc(x.nama) + '</b><br><span class="faint">' + esc(x.mulai) + '–' + esc(x.selesai) + '</span></span><span class="faint">' + (x.jalan ? 'sedang berjalan' : bebas ? '' : 'belum/sudah lewat') + '</span></button>').join('') + '</div>' +
+        (!pilihNo && !bebas ? '<div class="alert" style="margin-bottom:14px">Belum ada shift yang berjalan. Shift bisa dibuka ' + (set.shiftBukaAwal == null ? 30 : set.shiftBukaAwal) + ' menit sebelum jam mulai.</div>' : '') : '') +
       '<div class="card big-cta"><div class="ic">☀️</div><h2 style="margin:4px 0 0">Buka shift</h2><div class="muted">Hitung uang modal di laci. Seharusnya <b>' + rp(set.modalLaci) + '</b>.</div>' +
       '<button class="btn btn-primary" id="openShift" style="margin-top:8px">Pas ' + rp(set.modalLaci) + ', buka shift</button>' +
       '<button class="btn btn-ghost" id="openBeda" style="margin-top:8px">Modal tidak ' + rp(set.modalLaci) + '</button>' +
@@ -1156,10 +1237,14 @@
       '<button class="btn btn-primary" id="openShift2">Buka shift dengan modal ini</button><p class="faint" style="font-size:12px;margin:8px 2px 0">Selisih modal dicatat dan dilaporkan ke owner. Saat tutup shift, setoran dihitung supaya laci kembali ' + rp(set.modalLaci) + '.</p></div></div></div>';
     const doOpen = async (btn, data) => {
       busy(btn, true, 'Membuka…');
-      try { const r = await api('openShift', data); S.master.shift = r.shift; LS.set('master', S.master); S.ktab = 'jual'; toast('Shift dibuka. Selamat bekerja!', 'ok'); renderKasir(); }
+      if (pakaiShift) { if (!pilihNo) { busy(btn, false); return toast('Pilih shift dulu', 'err'); } data.shiftNo = pilihNo; }
+      try { const r = await api('openShift', data); S.master.shift = r.shift; LS.set('master', S.master); S.ktab = 'jual'; toast((r.shift && r.shift.namaShift ? r.shift.namaShift + ' dibuka' : 'Shift dibuka') + '. Selamat bekerja!', 'ok');
+        if (S.master.presensi && S.master.fitur46) S.master.presensi = Object.assign({}, S.master.presensi, { shiftId: r.shift.id });
+        renderKasir(); }
       catch (ex) { busy(btn, false); toast(ex.message, 'err', 4500); }
     };
     $('#openShift').onclick = (e) => doOpen(e.currentTarget, { modal: set.modalLaci });
+    const pk = $('#shPick'); if (pk) pk.onclick = (e) => { const b = e.target.closest('[data-sn]'); if (!b || b.disabled) return; pilihNo = +b.dataset.sn; $$('.sh-opt', pk).forEach((x) => x.classList.toggle('on', x === b)); };
     $('#openBeda').onclick = (e) => { e.currentTarget.classList.add('hidden'); $('#modalBeda').classList.remove('hidden'); setTimeout(() => $('#mdNom').focus(), 100); };
     $('#mdNom').oninput = (e) => { e.target.value = fmtDigits(e.target.value); const n = Number(digits(e.target.value)) || 0, d = n - set.modalLaci; $('#mdSel').innerHTML = !e.target.value ? '' : d === 0 ? '<span class="up">Pas</span>' : '<span class="' + (d > 0 ? 'up' : 'down') + '">' + (d > 0 ? 'Lebih ' : 'Kurang ') + rp(Math.abs(d)) + '</span>'; };
     $('#openShift2').onclick = (e) => {
@@ -1547,7 +1632,8 @@
       '<div class="card" style="margin-top:14px"><div style="display:flex;justify-content:space-between"><span class="muted">Total dihitung</span><b class="num" id="tTot"></b></div><div style="display:flex;justify-content:space-between;margin-top:6px"><span class="muted">Selisih</span><b class="num" id="tSel"></b></div>' +
       '<div style="display:flex;justify-content:space-between;margin-top:6px;padding-top:8px;border-top:1px dashed var(--line)"><b>Setoran untuk owner</b><b class="num" id="tSet"></b></div></div>' +
       '<div class="field" style="margin-top:14px"><label>Catatan (wajib jika ada selisih uang laci atau QRIS)</label><textarea class="input" id="tKet" maxlength="300" placeholder="Contoh: kembalian pelanggan kurang 5.000"></textarea></div>' +
-      '<div class="faint" id="tInfo" style="font-size:12.5px;text-align:center;margin-bottom:8px">Memeriksa angka terbaru…</div><div class="down hidden" id="tPerlu" style="font-size:13px;font-weight:600;text-align:center;margin-bottom:8px">⬆️ Pilih hasil Cek QRIS di atas dulu</div><button class="btn btn-primary" id="tSave" disabled>Tutup shift</button>';
+      '<div class="faint" id="tInfo" style="font-size:12.5px;text-align:center;margin-bottom:8px">Memeriksa angka terbaru…</div><div class="down hidden" id="tPerlu" style="font-size:13px;font-weight:600;text-align:center;margin-bottom:8px">⬆️ Pilih hasil Cek QRIS di atas dulu</div><button class="btn btn-primary" id="tSave" disabled>Tutup shift</button>' +
+      (S.master.fitur46 && S.master.shift && S.master.shift.jadwalSelesai ? '<button class="btn btn-ghost" id="tLanjut" style="margin-top:10px">⏭ Lanjut shift berikutnya (lembur)</button><p class="faint" style="font-size:12px;text-align:center;margin:6px 2px 0">Untuk kasir yang sama yang tetap bekerja. Laci tidak dihitung sekarang; dihitung saat benar-benar selesai. Lembur perlu persetujuan owner.</p>' : '');
     buka();
     if (isian) { $('#tKet').value = isian.ket; $('#tQm').value = isian.qm; }
     const exp = modal0 + r.cash;
@@ -1567,6 +1653,15 @@
     body.addEventListener('click', async (e) => {
       const m = e.target.closest('[data-dm]'), p = e.target.closest('[data-dp]');
       if (m || p) { const k = (m || p).dataset[m ? 'dm' : 'dp'], inp = $('[data-dn="' + k + '"]', body); inp.value = Math.max(0, (Number(inp.value) || 0) + (m ? -1 : 1)) || ''; calc(); return; }
+      if (e.target.closest('#tLanjut')) {   // v4.6: kasir yang sama lanjut ke shift berikutnya (lembur)
+        const lb = e.target.closest('#tLanjut');
+        if (pend) return toast('Kirim dulu transaksi yang belum terkirim (tombol sinkron).', 'err', 4000);
+        if (!await confirmBox('Lanjut shift berikutnya?', 'Kamu tetap bekerja di shift berikutnya. Uang laci tidak dihitung sekarang; isinya pindah ke shift baru dan dihitung saat kamu tutup shift. Jam setelah shift ini dihitung lembur (perlu persetujuan owner).', 'Ya, lanjut')) return;
+        busy(lb, true, 'Melanjutkan…');
+        try { const r = await api('lanjutShift', { shiftId: S.master.shift.id }); S.master.shift = r.shift; LS.set('master', S.master); S.ktab = 'jual'; toast('Lanjut ke ' + (r.shift.namaShift || 'shift berikutnya') + ' ✓', 'ok', 3500); renderKasir(); }
+        catch (ex) { busy(lb, false); toast(ex.message, 'err', 4500); }
+        return;
+      }
       const qb = e.target.closest('#tQc [data-q]');   // bukan #tutupBody (yang juga punya data-q)
       if (qb) { qmode = body.dataset.q = qb.dataset.q; $$('#tQc button', body).forEach((x) => x.classList.toggle('on', x === qb)); qb.closest('.card').classList.remove('perlu'); const qm0 = $('.qc-msg', body); if (qm0) qm0.remove(); $('#tPerlu').classList.add('hidden'); $('#tQbox').classList.toggle('hidden', qmode !== 'beda'); if (qmode === 'beda') setTimeout(() => $('#tQm').focus(), 50); calc(); return; }
       if (e.target.closest('#tSave')) {
@@ -1587,7 +1682,8 @@
           S.master.shift = null; S.master.closedToday = new Date().toTimeString().slice(0, 5); LS.set('master', S.master); S.ktab = 'jual';
           renderKasir();
           if (!res.selisih && !res.selisihQris) setTimeout(fxConfetti, 250);
-          const pr = S.master.presensi; if (pr && !pr.pulang && (pr.status === 'Disetujui' || pr.status === 'Menunggu')) setTimeout(() => openPresensiCam('Pulang'), 900);
+          S.prsShift = res.shiftId;   // v4.6: presensi pulang milik shift yang baru ditutup
+          const pr = S.master.presensi; if (pr && !pr.pulang && (pr.status === 'Disetujui' || pr.status === 'Menunggu' || (S.master.fitur46 && pr.shiftId))) setTimeout(() => openPresensiCam('Pulang'), 900);
           openSheet('<h3>Shift ditutup ✓</h3><div class="card hero" style="padding:18px;margin-bottom:12px"><div class="label">Serahkan setoran ke owner</div><div class="big num">' + rp(res.setoran) + '</div><div class="label">Sisakan ' + rp(res.modal) + ' di laci untuk besok</div></div>' +
             '<div class="card"><div style="display:flex;justify-content:space-between"><span class="muted">Penjualan Cash</span><b class="num">' + rp(res.cash) + '</b></div><div style="display:flex;justify-content:space-between;margin-top:6px"><span class="muted">Penjualan QRIS</span><b class="num">' + rp(res.qris) + '</b></div>' +
             '<div style="display:flex;justify-content:space-between;margin-top:6px;padding-top:8px;border-top:1px dashed var(--line)"><b>Total penjualan</b><b class="num">' + rp(res.cash + res.qris) + '</b></div>' +
@@ -1957,6 +2053,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     const recent = rows.filter((x) => x.tanggal >= r.from && x.tanggal <= r.to).sort(sortTx).slice(0, 6);
     $('#homeBody').innerHTML =
       ((S.master.presensiMenunggu || 0) ? '<button class="alert" id="goPrs">📷 <span style="flex:1"><b>' + S.master.presensiMenunggu + ' presensi</b> menunggu verifikasi</span><span class="link">Lihat ›</span></button>' : '') +
+      (S.master.fitur46 && !((S.master.settings.shiftJadwal || []).some((x) => x.mulai && x.selesai)) ? '<button class="alert" id="goJadwal">🕒 <span style="flex:1"><b>Jam shift belum diatur.</b> Kasir buka shift tanpa memilih shift; terlambat, lembur & tutup otomatis belum berjalan.</span><span class="link">Atur ›</span></button>' : '') +
       (S.master.asetMasalah ? '<button class="alert" id="goAset">🪑 <span style="flex:1"><b>Aset & inventaris:</b> ' + asetMasalahTeks(S.master.asetMasalah) + '</span><span class="link">Lihat ›</span></button>' : '') +
       (pend ? '<button class="alert" id="goShift">💰 <span style="flex:1"><b>' + pend + ' setoran</b> menunggu kamu terima</span><span class="link">Lihat ›</span></button>' : '') +
       (shiftNow ? '<button class="alert green" id="goShift2">🟢 <span style="flex:1">Shift sedang buka sejak ' + esc((shiftNow.dibuka || '').slice(11)) + ' oleh ' + esc(shiftNow.kasir) + '</span><span class="rk-chev">›</span></button>' : '') +
@@ -1990,6 +2087,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     $('#recent').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) openDetail(rows.find((x) => x.id === b.dataset.id), rows); };
     $$('[data-akun]', $('#homeBody')).forEach((b) => { b.onclick = () => openAkun(b.dataset.akun); });
     const g = $('#goShift'); if (g) g.onclick = () => openShifts('tunggu');
+    const gj = $('#goJadwal'); if (gj) gj.onclick = () => editSettings();
     const gp = $('#goPrs'); if (gp) gp.onclick = () => openPresensi('tunggu');
     const ga = $('#goAset'); if (ga) ga.onclick = () => openAset('kondisi');
     const g2 = $('#goShift2'); if (g2) g2.onclick = () => openShifts('terima');
@@ -2419,7 +2517,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       const W = data.filter(setorTunggu), B = data.filter((x) => x.status === 'Buka'), T = data.filter((x) => x.status !== 'Buka' && !setorTunggu(x));
       $$('#shMode button', m.el).forEach((b) => { b.classList.toggle('on', b.dataset.sh === mode); b.textContent = b.dataset.sh === 'tunggu' ? 'Menunggu (' + W.length + ')' : 'Sudah diterima (' + T.length + ')'; });
       if (mode === 'tunggu') body.innerHTML = W.length ? W.map((x) => kartu(x, '<span class="pill warn">Belum diterima</span>')).join('') : '<div class="empty"><div class="e">✅</div><b>Tidak ada setoran yang menunggu</b></div>';
-      else body.innerHTML = B.map((x) => kartu(x, '<span class="pill ok">Sedang buka</span>')).join('') + (T.length ? '<div class="card" style="padding:0 12px">' + T.map((x) => lipatRow(x.id, esc(dayLabel(x.tanggal)), kasirNm(x) + ' · ' + jam(x) + (x.selisihSetoran ? ' · <span class="' + (x.selisihSetoran < 0 ? 'down' : 'up') + '">' + (x.selisihSetoran < 0 ? 'kurang ' : 'lebih ') + rp(Math.abs(x.selisihSetoran)) + '</span>' : ''), x.status === 'Diterima' ? rp(x.setoranDiterima != null ? x.setoranDiterima : x.setoran) : '<span class="faint">tanpa setoran</span>')).join('') + '</div>' : B.length ? '' : '<div class="empty">Belum ada shift</div>');
+      else body.innerHTML = B.map((x) => kartu(x, '<span class="pill ok">Sedang buka</span>')).join('') + (T.length ? '<div class="card" style="padding:0 12px">' + T.map((x) => lipatRow(x.id, esc(dayLabel(x.tanggal)), kasirNm(x) + ' · ' + jam(x) + (x.selisihSetoran ? ' · <span class="' + (x.selisihSetoran < 0 ? 'down' : 'up') + '">' + (x.selisihSetoran < 0 ? 'kurang ' : 'lebih ') + rp(Math.abs(x.selisihSetoran)) + '</span>' : ''), x.status === 'Diterima' ? rp(x.setoranDiterima != null ? x.setoranDiterima : x.setoran) : x.status === 'Dilanjutkan' ? '<span class="faint">dilanjutkan (lembur)</span>' : '<span class="faint">tanpa setoran</span>')).join('') + '</div>' : B.length ? '' : '<div class="empty">Belum ada shift</div>');
     };
     const load = async () => { try { data = (await apiCached('shifts', { limit: 40 }, (v) => { data = v.shifts; draw(); }, m.el)).shifts; draw(); } catch (e) { body.innerHTML = errBox(e, load); } };
     lipat(body, m.el, (k) => { const x = data.find((y) => y.id === k); return x ? '<div style="padding:0 4px 12px">' + rinci(x) + '</div>' : ''; });
@@ -2569,6 +2667,13 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
   }
   /* ===== Riwayat versi (terbaru di atas) ===== */
   const VERSI = [
+    { v: '4.6', tgl: 'Desember 2026', judul: 'Sistem 3 shift, lembur dengan persetujuan, hitung ulang HPP', isi: [
+      'Jadwal 3 shift diatur owner (Pengaturan usaha → Jadwal shift). Kasir memilih shift saat buka shift; bawaannya hanya shift yang sedang berjalan, boleh dibuka sebelum jam mulai',
+      'Presensi datang & pulang terikat ke shift, termasuk shift yang lewat tengah malam. Terlambat dihitung dari jam mulai shift',
+      'Kasir yang sama bisa "Lanjut shift berikutnya": laci dihitung saat benar-benar selesai, jam setelah shift dihitung lembur',
+      'Lembur perlu persetujuan owner di menu Presensi (menit boleh diubah); hanya lembur yang disetujui masuk rekap',
+      'Tutup shift otomatis mengikuti jam selesai shift + toleransi, bisa dimatikan owner; kasir bisa menghitung laci susulan untuk shift yang tertutup otomatis',
+      'HPP penjualan sebelumnya bisa dihitung ulang dengan resep & harga bahan sekarang: saat resep disimpan, atau lewat tombol di HPP & resep (bisa mulai bulan lalu)'] },
     { v: '4.5', tgl: 'Desember 2026', judul: 'Ganti metode bayar, aset & perlengkapan, opname buta', isi: [
       'Pembeli berganti QRIS ↔ Cash setelah transaksi tersimpan: tekan "Ganti ke Cash/QRIS" di pemberitahuan, atau dari Penjualan shift ini. Tanpa hapus transaksi; potongan QRIS menyesuaikan & tercatat di keterangan',
       'Aset & inventaris dua jenis: aset (kondisi baik / rusak / hilang) dan perlengkapan habis pakai seperti kertas printer, tisu & sabun (sisa, pemakaian per bulan, peringatan hampir habis)',
@@ -3067,12 +3172,38 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       try { await simpan(x); m.close(); } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
     };
   }
+  /* v4.6: HPP penjualan sebelumnya dihitung ulang dengan resep & harga bahan sekarang */
+  function hitungUlangHpp(menu, judul) {
+    const t = bizToday(), awal = t.slice(0, 7) + '-01';
+    const m = openSheet('<h3>' + esc(judul) + '</h3><p class="faint" style="font-size:12.5px;margin-top:-6px">' + (menu ? 'Penjualan ' + esc(menu.join(', ')) + ' sebelumnya masih memakai HPP lama.' : 'HPP penjualan sebelumnya dihitung ulang memakai resep & harga bahan saat ini.') + '</p>' +
+      (menu ? '<button class="btn btn-ghost" id="huNo" style="margin-bottom:10px">Hanya penjualan berikutnya</button>' : '') +
+      '<div class="card" style="padding:12px 14px"><b>Hitung ulang penjualan' + (menu ? ' menu ini' : ' semua menu') + '</b><div class="field" style="margin:10px 0 0"><label>Mulai tanggal</label><input class="input" type="date" id="huDari" value="' + awal + '" max="' + t + '"></div>' +
+      '<p class="faint" style="font-size:12px;margin:6px 0 10px">Bawaan tanggal 1 bulan ini. Memilih bulan lalu ikut mengubah laba di laporan bulan lalu.' + (menu ? ' Menu lain yang memakai resep ini ikut dihitung ulang.' : '') + '</p>' +
+      '<button class="btn btn-primary" id="huGo">Hitung ulang</button></div><div id="huHasil"></div>');
+    const no = $('#huNo', m.el); if (no) no.onclick = () => m.close();
+    $('#huGo', m.el).onclick = async (e) => {
+      const dari = $('#huDari', m.el).value; if (!dari) return toast('Pilih tanggal mulai', 'err');
+      if (dari.slice(0, 7) < t.slice(0, 7) && !await confirmBox('Ubah laporan bulan lalu?', 'Laba di laporan sejak ' + dayLabel(dari) + ' ikut berubah. Laporan PDF yang sudah dicetak tidak sama lagi.', 'Ya, hitung ulang')) return;
+      busy(e.currentTarget, true, 'Menghitung…');
+      try {
+        const r = await api('hitungUlangHpp', { dari, menu: menu || [] });
+        swrClear(); LS.del('reps');
+        $('#huGo', m.el).remove(); if (no) no.remove();
+        $('#huHasil', m.el).innerHTML = '<div class="section-title"><h2>Hasil</h2></div>' + (r.menu.length ? '<div class="card" style="padding:4px 14px">' + r.menu.map((x) => '<div class="as-row"><span><b>' + esc(x.nama) + '</b><br><span class="faint" style="font-size:11.5px">' + x.transaksi + ' transaksi · HPP per unit ' + rp(x.hppLama) + ' → ' + rp(x.hppBaru) + '</span></span><span class="as-k ' + (x.baru > x.lama ? 'down' : 'up') + '">' + (x.baru > x.lama ? '+' : '') + rp(x.baru - x.lama) + '</span></div>').join('') + '</div>' +
+          '<p class="faint" style="font-size:12.5px;margin:8px 2px">' + r.diubah + ' baris penjualan sejak ' + esc(dayLabel(r.dari)) + ' diperbarui. Total HPP ' + (r.selisih >= 0 ? 'naik ' : 'turun ') + rp(Math.abs(r.selisih)) + ', laba ' + (r.selisih >= 0 ? 'turun' : 'naik') + ' sebesar itu. Tercatat di sheet Log Hitung HPP.</p>'
+          : '<div class="empty">Semua penjualan sejak ' + esc(dayLabel(r.dari)) + ' sudah memakai HPP terbaru.</div>') + '<button class="btn btn-ghost" id="huTutup" style="margin-top:8px">Selesai</button>';
+        $('#huTutup', m.el).onclick = () => m.close();
+      } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
+    };
+  }
   function openHpp() {
     const target = S.master.settings.targetHpp, opsi = [['az', 'Abjad'], ['tinggi', 'HPP tertinggi'], ['tanpa', 'Belum ada resep']];
     const st = { q: '', kat: '', urut: urutGet('hpp', opsi) }, buka = {};
     const pcOf = (h) => (h.harga ? h.hpp / h.harga * 100 : 0);
     const m = openSheet('<h3>HPP & resep</h3><p class="faint" style="font-size:12.5px;margin-top:-6px">HPP = takaran × harga per satuan bahan (diperbarui otomatis dari belanja). Ketuk menu untuk melihat rincian dan <b>mengubah resep</b>.</p>' +
+      (S.master.fitur46 ? '<button class="btn btn-ghost btn-sm" id="hpUlang" style="margin-bottom:10px">🔄 Hitung ulang HPP penjualan</button>' : '') +
       barDaftar({ ph: 'Cari menu…', urut: st.urut, opsi }) + '<div id="hpL"></div>');
+    const hu = $('#hpUlang', m.el); if (hu) hu.onclick = () => hitungUlangHpp(null, 'Hitung ulang HPP');
     const draw = () => {
       const list = (S.master.hpp || []).filter((h) => !st.q || h.nama.toLowerCase().includes(st.q)).sort((a, b) => (st.urut === 'tinggi' ? pcOf(b) - pcOf(a) : st.urut === 'tanpa' ? (a.adaResep ? 1 : 0) - (b.adaResep ? 1 : 0) : 0) || abjad(a.nama, b.nama));
       $('#hpL', m.el).innerHTML = list.map((h) => { const pc = pcOf(h); return '<details class="card" data-hp="' + esc(h.nama) + '"' + (buka[h.nama] ? ' open' : '') + ' style="margin-bottom:10px;padding:12px 14px"><summary style="list-style:none;display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer"><span><b>' + esc(h.nama) + '</b><br><span class="faint" style="font-size:12px">Harga ' + rp(h.harga) + ' · HPP ' + rp(h.hpp) + ' · laba ' + rp(h.harga - h.hpp) + '</span></span><span class="pill ' + (!h.adaResep ? '' : pc > target ? 'bad' : pc > target - 5 ? 'warn' : 'ok') + '">' + (h.adaResep ? pc.toFixed(0) + '%' : 'belum ada resep') + '</span></summary>' +
@@ -3188,6 +3319,7 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
         S.master.hpp = r.hpp; S.master.bahan = r.bahan; LS.set('master', S.master);
         toast('Resep ' + nama + ' tersimpan', 'ok'); m.close();
         if (parent && parent.gambar) parent.gambar();
+        if (S.master.fitur46) setTimeout(() => hitungUlangHpp([nama], 'Resep ' + nama + ' tersimpan'), 350);
       } catch (ex) { busy(btn, false); toast(ex.message, 'err', 4500); }
     });
     draw();
@@ -3209,10 +3341,16 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       '<div class="field"><label>Teks penutup</label><input class="input" id="sNPe" maxlength="96" value="' + esc(s.notaPenutup || '') + '" placeholder="Terima kasih sudah mampir!"></div>' +
       '<button class="set-row" id="sNOto" style="margin-bottom:8px"><span><b style="font-weight:600">Cetak nota otomatis</b><br><span class="faint" style="font-size:12.5px">Nota tercetak setiap transaksi disimpan</span></span><span class="toggle' + (s.notaOtomatis !== false ? ' on' : '') + '"></span></button>' +
       '<button class="set-row" id="sNLogo" style="margin-bottom:12px"><span><b style="font-weight:600">Cetak logo di nota</b><br><span class="faint" style="font-size:12.5px">Matikan agar nota lebih pendek</span></span><span class="toggle' + (s.notaLogo !== false ? ' on' : '') + '"></span></button>' +
-      '<div class="section-title"><h2>Jadwal kerja (presensi)</h2></div>' +
-      '<div class="row2"><div class="field"><label>Jam masuk</label><input class="input" type="time" id="sJM" value="' + esc(s.jamMasuk || '') + '"></div><div class="field"><label>Jam pulang</label><input class="input" type="time" id="sJP" value="' + esc(s.jamPulang || '') + '"></div></div>' +
+      (S.master.fitur46 ? '<div class="section-title"><h2>Jadwal shift</h2></div>' +
+        '<p class="faint" style="font-size:12px;margin:-4px 2px 10px">Kosongkan jam bila shift itu tidak dipakai. Selama semua jam kosong, kasir buka shift tanpa memilih shift, tidak ada hitungan terlambat/lembur, dan shift tidak ditutup otomatis.</p>' +
+        (s.shiftJadwal || [1, 2, 3].map((n) => ({ no: n, nama: 'Shift ' + n }))).map((x, i) => '<div class="sj-row" data-sj="' + i + '"><input class="input sm" data-f="nama" maxlength="20" value="' + esc(x.nama || 'Shift ' + (i + 1)) + '" aria-label="Nama shift"><input class="input sm" type="time" data-f="mulai" value="' + esc(x.mulai || '') + '" aria-label="Jam mulai"><span>–</span><input class="input sm" type="time" data-f="selesai" value="' + esc(x.selesai || '') + '" aria-label="Jam selesai"></div>').join('') +
+        '<div class="field" style="margin-top:10px"><label>Pilihan shift saat kasir buka shift</label><select class="input" id="sShP"><option value="berjalan"' + (s.shiftPilih !== 'bebas' ? ' selected' : '') + '>Hanya shift yang sedang berjalan</option><option value="bebas"' + (s.shiftPilih === 'bebas' ? ' selected' : '') + '>Bebas dipilih (disarankan sesuai jam)</option></select></div>' +
+        '<div class="row2" style="align-items:end"><div class="field"><label>Boleh buka sebelum jam mulai (menit)</label><input class="input" id="sShA" inputmode="numeric" value="' + (s.shiftBukaAwal != null ? s.shiftBukaAwal : 30) + '"></div><div class="field"><label>Toleransi tutup otomatis (menit)</label><input class="input" id="sShT" inputmode="numeric" value="' + (s.tutupToleransi != null ? s.tutupToleransi : 60) + '"></div></div>' +
+        '<button class="set-row" id="sShO" style="margin-bottom:12px"><span><b style="font-weight:600">Tutup shift otomatis</b><br><span class="faint" style="font-size:12.5px">Shift yang lupa ditutup ditutup sistem pada jam selesai shift + toleransi</span></span><span class="toggle' + (s.tutupOtomatis !== false ? ' on' : '') + '"></span></button>' : '') +
+      '<div class="section-title"><h2>' + (S.master.fitur46 ? 'Presensi' : 'Jadwal kerja (presensi)') + '</h2></div>' +
+      '<div class="row2' + (S.master.fitur46 ? ' hidden' : '') + '"><div class="field"><label>Jam masuk</label><input class="input" type="time" id="sJM" value="' + esc(s.jamMasuk || '') + '"></div><div class="field"><label>Jam pulang</label><input class="input" type="time" id="sJP" value="' + esc(s.jamPulang || '') + '"></div></div>' +
       '<div class="row2" style="align-items:end"><div class="field"><label>Toleransi terlambat (menit)</label><input class="input" id="sTol" inputmode="numeric" value="' + (s.toleransiTelat != null ? s.toleransiTelat : 10) + '"></div><div class="field"><label>Lembur setelah (menit)</label><input class="input" id="sLem" inputmode="numeric" value="' + (s.batasLembur != null ? s.batasLembur : 15) + '"></div></div>' +
-      '<p class="faint" style="font-size:12px;margin:-4px 2px 12px">Berlaku untuk semua karyawan. Jadwal khusus per karyawan bisa diatur di Lainnya → User kasir.</p>' +
+      '<p class="faint" style="font-size:12px;margin:-4px 2px 12px">' + (S.master.fitur46 ? 'Terlambat dihitung dari jam mulai shift. Lembur = jam keluar setelah jam selesai shift (atau lanjut shift), dan masuk rekap setelah disetujui owner.' : 'Berlaku untuk semua karyawan. Jadwal khusus per karyawan bisa diatur di Lainnya → User kasir.') + '</p>' +
       '<div class="section-title"><h2>Efek tampilan</h2></div>' +
       '<button class="set-row" id="sFxO" style="margin-bottom:8px"><span><b style="font-weight:600">Efek di HP owner</b><br><span class="faint" style="font-size:12.5px">Kartu muncul berurutan, angka menghitung naik, grafik tumbuh</span></span><span class="toggle' + (s.efekOwner !== false ? ' on' : '') + '"></span></button>' +
       '<div class="field" style="margin-bottom:8px"><label>Efek di HP kasir (berlaku untuk semua HP kasir)</label><div class="seg-pick" id="sFxK">' + [['mati', 'Mati'], ['ringan', 'Ringan'], ['lengkap', 'Lengkap']].map(([v, l]) => '<button data-fxk="' + v + '" class="' + ((s.efekKasir || 'ringan') === v ? 'on' : '') + '">' + l + '</button>').join('') + '</div>' +
@@ -3230,13 +3368,17 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
     $('#sNLogo', m.el).onclick = (e) => { nLogo = !nLogo; $('.toggle', e.currentTarget).classList.toggle('on', nLogo); };
     ['sModal', 'sKK'].forEach((id) => { $('#' + id, m.el).oninput = (e) => { e.target.value = fmtDigits(e.target.value); }; });
     $('#sFoto', m.el).onclick = (e) => { foto = !foto; $('.toggle', e.currentTarget).classList.toggle('on', foto); };
+    let tOto = s.tutupOtomatis !== false;
+    const so = $('#sShO', m.el); if (so) so.onclick = (e) => { tOto = !tOto; $('.toggle', e.currentTarget).classList.toggle('on', tOto); };
     $('#sSave', m.el).onclick = async (e) => {
       busy(e.currentTarget, true);
       try {
         const r = await api('saveSettings', { modalLaci: +digits($('#sModal', m.el).value), saldoKasKecil: +digits($('#sKK', m.el).value), jatahMaks: +digits($('#sJatah', m.el).value), targetHpp: +digits($('#sHpp', m.el).value), emailBackup: $('#sEmail', m.el).value.trim(), fotoWajib: foto,
           notaTagline: $('#sNTag', m.el).value.trim(), notaAlamat: $('#sNAl', m.el).value.trim(), notaKontak: $('#sNKo', m.el).value.trim(), notaPenutup: $('#sNPe', m.el).value.trim(), notaOtomatis: nOto, notaLogo: nLogo,
           efekOwner: fxO, efekKasir: fxK, efekMusim: fxM, efekGetar: fxG,
-          jamMasuk: $('#sJM', m.el).value, jamPulang: $('#sJP', m.el).value, toleransiTelat: +digits($('#sTol', m.el).value), batasLembur: +digits($('#sLem', m.el).value) });
+          jamMasuk: $('#sJM', m.el).value, jamPulang: $('#sJP', m.el).value, toleransiTelat: +digits($('#sTol', m.el).value), batasLembur: +digits($('#sLem', m.el).value),
+          ...(S.master.fitur46 ? { shiftJadwal: $$('.sj-row', m.el).map((rw) => ({ nama: $('[data-f=nama]', rw).value.trim(), mulai: $('[data-f=mulai]', rw).value, selesai: $('[data-f=selesai]', rw).value, aktif: true })),
+            shiftPilih: $('#sShP', m.el).value, shiftBukaAwal: +digits($('#sShA', m.el).value), tutupToleransi: +digits($('#sShT', m.el).value), tutupOtomatis: tOto } : {}) });
         S.master.settings = r.settings; LS.set('master', S.master); fxApply(); toast('Pengaturan tersimpan', 'ok'); m.close(); viewMore();
       } catch (ex) { busy(e.currentTarget, false); toast(ex.message, 'err', 4500); }
     };
@@ -3535,8 +3677,8 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       '<div class="field"><label>Nama kasir</label><input class="input" id="uNama" maxlength="30" placeholder="Contoh: Deri" value="' + esc(u ? u.nama : '') + '" autocomplete="off"></div>' +
       '<div class="field"><label>' + (u ? 'PIN baru (kosongkan bila tidak diganti)' : 'PIN (6–12 angka)') + '</label><input class="input" id="uPin" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password"></div>' +
       '<div class="field"><label>Ulangi PIN</label><input class="input" id="uPin2" type="password" inputmode="numeric" maxlength="12" autocomplete="new-password"></div>' +
-      '<div class="row2"><div class="field"><label>Jam masuk khusus</label><input class="input" type="time" id="uJM" value="' + esc(u && u.jamMasuk || '') + '"></div><div class="field"><label>Jam pulang khusus</label><input class="input" type="time" id="uJP" value="' + esc(u && u.jamPulang || '') + '"></div></div>' +
-      '<p class="faint" style="font-size:12px;margin:-8px 2px 12px">Kosongkan bila mengikuti jadwal umum' + (S.master.settings.jamMasuk ? ' (' + esc(S.master.settings.jamMasuk) + '–' + esc(S.master.settings.jamPulang || '?') + ')' : '') + '.</p>' +
+      '<div class="row2' + (S.master.fitur46 ? ' hidden' : '') + '"><div class="field"><label>Jam masuk khusus</label><input class="input" type="time" id="uJM" value="' + esc(u && u.jamMasuk || '') + '"></div><div class="field"><label>Jam pulang khusus</label><input class="input" type="time" id="uJP" value="' + esc(u && u.jamPulang || '') + '"></div></div>' +
+      '<p class="faint' + (S.master.fitur46 ? ' hidden' : '') + '" style="font-size:12px;margin:-8px 2px 12px">Kosongkan bila mengikuti jadwal umum' + (S.master.settings.jamMasuk ? ' (' + esc(S.master.settings.jamMasuk) + '–' + esc(S.master.settings.jamPulang || '?') + ')' : '') + '.</p>' +
       '<p class="faint" style="font-size:12px;margin:-4px 2px 12px">PIN tiap kasir harus berbeda, dan tidak boleh sama dengan PIN owner.' + (u ? ' Mengganti nama atau PIN membuat kasir ini keluar dari HP-nya dan perlu masuk lagi.' : '') + '</p>' +
       (u && S.master.fitur45 ? '<label class="resep-chk hidden" id="uRiwBox"><input type="checkbox" id="uRiw" checked><span><b>Ganti juga di riwayat lama</b><br><span class="faint">Transaksi, shift, presensi & opname atas nama ' + esc(u.nama) + ' ikut memakai nama baru. Matikan bila nama lama tetap ingin terlihat di riwayat.</span></span></label>' : '') +
       '<div class="err-msg hidden" id="uErr" style="margin-bottom:10px"></div><button class="btn btn-primary" id="uSave">Simpan</button>' +
