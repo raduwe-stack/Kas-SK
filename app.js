@@ -1708,16 +1708,30 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
   const rerender = (tab, fn) => () => { if (S.tab !== tab) return; if ($('.sheet')) { S.perluGambar = true; return; } const y = window.scrollY; Promise.resolve(fn()).then(() => window.scrollTo(0, y)); };
   const isFlow = (r) => r.jenis !== 'Mutasi' && !['Modal', 'Setoran Owner', 'Take Profit'].includes(r.cc);
   function summarize(rows, from, to) {
-    const s = { in: 0, out: 0, omset: 0, hpp: 0, inBy: { Cash: 0, QRIS: 0, Transfer: 0 }, byCC: {}, menuQty: {}, menuRp: {}, byDay: {} };
+    const s = { in: 0, out: 0, omset: 0, hpp: 0, inBy: { Cash: 0, QRIS: 0, Transfer: 0 }, byCC: {}, menuQty: {}, menuRp: {}, byDay: {}, jatah: 0, lain: 0, opex: {}, opexTotal: 0, bahanStok: 0 };
+    const bahanSet = new Set(((S.master && S.master.bahan) || []).map((b) => String(b.nama).toLowerCase()));
     rows.forEach((r) => {
       if (r.tanggal < from || r.tanggal > to || !isFlow(r)) return;
       s.in += r.masuk; s.out += r.keluar;
+      // komponen laba bersih — rumus sama dengan Laporan (server reportCalc_)
+      if (r.jenis === 'Jatah Karyawan') s.jatah += r.hpp || 0;
+      else if (r.jenis !== 'Penjualan' && r.masuk) s.lain += r.masuk;
+      if (r.keluar) { if (r.cc === 'Bahan Baku' && bahanSet.has(String(r.nama).toLowerCase())) s.bahanStok += r.keluar; else { const k = r.cc === 'Bahan Baku' ? 'Bahan pendukung' : r.cc; s.opex[k] = (s.opex[k] || 0) + r.keluar; s.opexTotal += r.keluar; } }
       if (r.jenis === 'Penjualan') { s.omset += r.masuk; s.hpp += r.hpp; s.inBy[r.metode] = (s.inBy[r.metode] || 0) + r.masuk; s.menuQty[r.nama] = (s.menuQty[r.nama] || 0) + r.jumlah; s.menuRp[r.nama] = (s.menuRp[r.nama] || 0) + r.masuk; }
       if (r.keluar) s.byCC[r.cc] = (s.byCC[r.cc] || 0) + r.keluar;
       const d = s.byDay[r.tanggal] || (s.byDay[r.tanggal] = { in: 0, out: 0 }); d.in += r.masuk; d.out += r.keluar;
     });
     s.net = s.in - s.out;
     return s;
+  }
+  /* Laba bersih periode Beranda = rumus Laporan. Selisih stok opname (per bulan) ikut bila periode = satu bulan penuh dan laporannya tersimpan. */
+  function labaBersih(cur, r) {
+    const mon = r.from.slice(0, 7), last = ymd(new Date(+mon.slice(0, 4), +mon.slice(5, 7), 0));
+    const penuh = r.from === mon + '-01' && r.to.slice(0, 7) === mon && (r.to === last || r.to >= bizToday());
+    const rep = penuh ? (LS.get('reps', {}) || {})[mon] : null;
+    const selisih = rep && rep.opnameAda ? rep.selisihStok || 0 : 0;
+    const kotor = cur.omset - cur.hpp;
+    return { kotor, selisih, opname: !!(rep && rep.opnameAda), penuh, bersih: kotor - cur.opexTotal - cur.jatah + cur.lain + selisih };
   }
   const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]);
   const sortTx = (a, b) => (b.tanggal + b.jam + b.id).localeCompare(a.tanggal + a.jam + a.id);
@@ -1802,11 +1816,15 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
           ((d.belanja || d.selisih) ? '<div class="pt-sub"><span>' + (d.belanja ? 'Belanja kas kecil ' + rpShort(d.belanja) : '') + '</span>' + (d.selisih ? '<span class="' + (d.selisih < 0 ? 'down' : 'up') + '">Selisih ' + rp(d.selisih) + '</span>' : '') + '</div>' : '') + '</button>'; }).join('') + '</div>';
   }
   /* ===== v3.5: rincian angka beranda (ketuk kartu) ===== */
-  const RK_TITLE = { net: 'Arus kas bersih', in: 'Pemasukan', out: 'Pengeluaran', omset: 'Omset', laba: 'Laba kotor' };
+  const RK_TITLE = { net: 'Arus kas bersih', in: 'Pemasukan', out: 'Pengeluaran', omset: 'Omset', laba: 'Laba kotor', bersih: 'Laba bersih' };
   const pctTxt = (v, t) => t ? (v / t * 100).toFixed(1).replace('.', ',') + '%' : '';
   const rkBar = (v, t, cls) => '<div class="rk-bar"><i class="' + (cls || '') + '" style="width:' + (t ? Math.max(2, Math.min(100, Math.abs(v) / t * 100)) : 0).toFixed(1) + '%"></i></div>';
   // satu baris rincian; g = indeks filter riwayat (null = tidak bisa diketuk)
   const rkRow = (g, kiri, kanan, sub, bar, cls) => '<button class="pt-row rk-row"' + (g == null ? ' disabled' : ' data-g="' + g + '"') + '><div class="pt-top"><span>' + kiri + '</span><b class="num ' + (cls || '') + '">' + kanan + '</b></div>' + (sub ? '<div class="rk-sub faint">' + sub + '</div>' : '') + (bar || '') + '</button>';
+  // laba bersih → arus kas: HPP & jatah tidak keluar uang (bahan dari stok); belanja bahan masuk stok keluar uang tetapi belum jadi biaya
+  const penghubungHTML = (cur, lb) => '<div style="padding:6px 2px">' + line('Laba bersih', rp(lb.bersih)) + line('+ HPP & jatah <span class="faint">(bahan dari stok, bukan uang keluar)</span>', rp(cur.hpp + cur.jatah), 'up') +
+    line('− Belanja bahan baku masuk stok', '− ' + rp(cur.bahanStok), 'down') + (lb.selisih ? line('− Selisih stok opname <span class="faint">(bukan uang)</span>', rp(-lb.selisih), lb.selisih > 0 ? 'down' : 'up') : '') +
+    line('<b>Arus kas bersih</b>', rp(cur.net), cur.net < 0 ? 'down' : 'up') + '</div>';
   function openRincian(kind, rows, r) {
     const inP = rows.filter((x) => x.tanggal >= r.from && x.tanggal <= r.to);
     const flow = inP.filter(isFlow), jual = inP.filter((x) => x.jenis === 'Penjualan');
@@ -1831,6 +1849,17 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       html += sec('Tidak dihitung', nk.length ? nk.map((k) => { const g = non[k], ket = NON_KET[k] || [k, ''];
         return rkRow(F(k === 'Mutasi' ? { jenis: 'Mutasi' } : { cc: k }), ket[0] + ' <span class="faint">×' + (k === 'Mutasi' ? g.n / 2 : g.n) + '</span>', rp(k === 'Mutasi' ? g.keluar : g.masuk || g.keluar), ket[1]); }).join('') : '<div class="empty" style="padding:14px">Tidak ada pada periode ini</div>');
       all = { ex: { label: 'Dihitung di arus kas', flow: true } };
+      html += sec('Kenapa beda dengan laba bersih?', penghubungHTML(cur, labaBersih(cur, r)));
+    } else if (kind === 'bersih') {
+      const lb = labaBersih(cur, r);
+      html = '<div class="card" style="padding:6px 16px">' + line('Omset', rp(cur.omset), 'up') + line('HPP bahan terpakai', '− ' + rp(cur.hpp), 'down') + line('<b>Laba kotor</b>', rp(lb.kotor)) +
+        line('Biaya operasional', '− ' + rp(cur.opexTotal), 'down') + line('Jatah karyawan (HPP)', '− ' + rp(cur.jatah), 'down') + line('Pendapatan lain', rp(cur.lain), 'up') +
+        line('Selisih stok opname' + (lb.opname ? '' : ' <span class="faint">(' + (lb.penuh ? 'belum diisi' : 'hanya per bulan') + ')</span>'), rp(lb.selisih), lb.selisih < 0 ? 'down' : '') +
+        line('<b>Laba bersih</b>', rp(lb.bersih), lb.bersih < 0 ? 'down' : 'up') + '</div>' +
+        '<p class="faint" style="font-size:12.5px;margin:10px 2px">Rumus sama dengan menu Laporan. Belanja bahan baku tidak langsung jadi biaya: masuk stok dulu, lalu jadi HPP saat terjual.' + (lb.penuh ? '' : ' Selisih stok opname dihitung per bulan, jadi hanya ikut bila periode satu bulan penuh.') + '</p>';
+      const ok = top(cur.opex);
+      if (ok.length) html += sec('Biaya operasional', ok.map(([k, v]) => rkRow(F({ cc: k === 'Bahan pendukung' ? 'Bahan Baku' : k }), esc(k), rp(v), pctTxt(v, cur.opexTotal), rkBar(v, cur.opexTotal, 'out'))).join(''), 'ketuk untuk transaksinya');
+      html += sec('Kenapa beda dengan arus kas?', penghubungHTML(cur, lb));
     } else if (kind === 'in' || kind === 'out') {
       const isIn = kind === 'in', tot = isIn ? cur.in : cur.out, by = {};
       flow.filter((x) => isIn ? x.masuk : x.keluar).forEach((x) => {
@@ -1939,9 +1968,12 @@ putar(!!S.putar); $('#tSync').onclick = () => segarkan(() => showTab(S.tab, true
       '<button class="card stat tap" data-akun="Kedai"><div class="k">📱 QRIS / bank</div><div class="v num">' + rp(sal.nonTunai) + '</div><div class="d faint">rincian ›</div></button>' +
       '<button class="card stat tap" data-akun="Kas Kecil"><div class="k">👛 Kas kecil</div><div class="v num">' + rp(sal.akun['Kas Kecil'] || 0) + '</div><div class="d faint">rincian ›</div></button>' +
       '<button class="card stat tap" data-akun="Brankas Owner"><div class="k">🔐 Brankas owner</div><div class="v num' + ((sal.akun['Brankas Owner'] || 0) < 0 ? ' down' : '') + '">' + rp(sal.akun['Brankas Owner'] || 0) + '</div><div class="d faint">rincian ›</div></button></div>' +
-      '<div class="section-title"><h2>Penjualan & laba kotor</h2></div><div class="grid2">' +
+      // susunan sama dengan Saldo akun di laporan PDF
+      '<div class="card saldo-tot"><div class="st-r"><span>Kedai <span class="faint">(laci + QRIS/bank)</span></span><b class="num">' + rp(sal.akun.Kedai || 0) + '</b></div><div class="st-r tot"><span>Total semua akun</span><b class="num">' + rp(Object.values(sal.akun || {}).reduce((a, v) => a + (v || 0), 0)) + '</b></div></div>' +
+      '<div class="section-title"><h2>Penjualan & laba</h2></div><div class="grid2">' +
       '<button class="card stat tap" data-rk="omset"><div class="k">Omset</div><div class="v num">' + rp(cur.omset) + '</div><div class="d faint">Cash ' + rpShort(cur.inBy.Cash) + ' · QRIS ' + rpShort(cur.inBy.QRIS) + ' ›</div></button>' +
       '<button class="card stat tap" data-rk="laba"><div class="k">Laba kotor</div><div class="v num">' + rp(cur.omset - cur.hpp) + '</div><div class="d faint">HPP ' + rp(cur.hpp) + ' ›</div></button></div>' +
+      (() => { const lb = labaBersih(cur, r); return '<button class="card stat tap lb-card" data-rk="bersih"><div class="k">Laba bersih · ' + esc(PERIODS.find((p) => p[0] === S.period)[1]) + '</div><div class="v num' + (lb.bersih < 0 ? ' down' : '') + '">' + rp(lb.bersih) + '</div><div class="d faint">sama dengan Laporan' + (cur.omset ? ' · ' + Math.round(lb.bersih / cur.omset * 100) + '% dari omset' : '') + (lb.penuh && !lb.opname ? ' · belum termasuk selisih opname' : '') + ' ›</div></button>'; })() +
       (S.period !== 'today' ? perTanggalHTML(rows, r) + perKasirHTML(rows, r) : '') +
       '<div class="section-title"><h2>Insight</h2></div><div class="card" style="padding:4px 16px">' +
       insight('📊', 'Dibanding periode sebelumnya', 'Pemasukan ' + chg(pct(curE.in, prev.in), true) + ' · Pengeluaran ' + chg(pct(curE.out, prev.out), false), 'net') +

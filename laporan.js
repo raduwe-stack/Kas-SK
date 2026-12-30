@@ -1,6 +1,6 @@
 /* ============================================================
    Laporan bulanan (PDF, kertas A4) — Kas Setia Kawan
-   KasLaporan.build(data, opt) → HTML 2 halaman A4.
+   KasLaporan.build(data, opt) → HTML 2–3 halaman A4.
    Dicetak lewat window.print() → "Simpan sebagai PDF".
    ============================================================ */
 (function () {
@@ -105,7 +105,7 @@
     const dibuat = dLabel(D.dibuat);
     const kpi = (lab, val, sub) => '<div class="kpi"><span>' + lab + '</span><b>' + val + '</b><small>' + sub + '</small></div>';
 
-    const page1 = '<section class="page">' +
+    let page1 = '<section class="page">' +
       '<header class="hero"><div class="brand"><img src="' + esc(logo) + '" alt=""><div><small>Laporan Bulanan</small><h1>' + cafe + '</h1></div></div>' +
       '<div class="period"><small>Periode</small><b>' + mLabel(D.month) + '</b><small>' + buka + ' hari buka · dibuat ' + dibuat + '</small></div>' +
       '<div class="hero-main"><small>Laba bersih bulan ini</small><div class="big">' + rp(r.labaBersih) + '</div>' +
@@ -125,7 +125,7 @@
       (hl.length ? '<div class="card hl"><div class="ch"><h2>Sorotan bulan ini</h2></div><ul>' + hl.slice(0, 4).map((x) => '<li>' + x + '</li>').join('') + '</ul></div>' : '') +
       '<footer>' + cafe + ' · Laporan ' + mLabel(D.month) + ' · halaman 1/2</footer></section>';
 
-    const page2 = '<section class="page">' +
+    let page2 = '<section class="page">' +
       '<div class="card"><div class="ch"><h2>Menu terlaris</h2><span>diurutkan dari laba terbesar</span></div>' +
       (menuShow.length ? '<table class="tb"><thead><tr><th>#</th><th>Menu</th><th class="n">Terjual</th><th class="n">Omzet</th><th class="n">HPP</th><th class="n">Laba</th><th class="n">Margin</th></tr></thead><tbody>' +
         menuShow.map((x, i) => { const mg = pct(x.laba, x.omset); return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.nama) + '</td><td class="n">' + num(x.qty) + '</td><td class="n">' + rp(x.omset) + '</td><td class="n">' + rp(x.hpp) + '</td><td class="n"><b>' + rp(x.laba) + '</b></td><td class="n"><span class="pill' + (mg < 100 - target - 0.0001 + 0 && mg < 70 ? ' warn' : '') + '">' + Math.round(mg) + '%</span></td></tr>'; }).join('') +
@@ -141,20 +141,36 @@
       kv('Setoran diterima owner', rp(D.shift.setoranDiterima)) +
       (D.shift.setoranMenunggu ? kv('Setoran belum diterima', rp(D.shift.setoranMenunggu), 'dn') : '') + '</div>' +
       '<div class="card"><div class="ch"><h2>Saldo akun</h2><span>per ' + dibuat + '</span></div>' +
-      (saldoKeys.length ? saldoKeys.map((k) => kv(esc(k), rp(saldo[k]))).join('') + '<div class="kv tot"><span>Total</span><b>' + rp(saldoTot) + '</b></div>' : '<div class="empty">—</div>') + '</div>' +
+      // susunan sama dengan Beranda: Kedai = laci tunai + QRIS/bank
+      (saldoKeys.length ? saldoKeys.map((k) => kv(esc(k), rp(saldo[k])) + (k === 'Kedai' && r.saldo.laci != null ? '<div class="kv sub"><span>↳ Laci tunai belum disetor</span><b>' + rp(r.saldo.laci) + '</b></div><div class="kv sub"><span>↳ QRIS / bank</span><b>' + rp(r.saldo.nonTunai) + '</b></div>' : '')).join('') +
+        '<div class="kv tot"><span>Total</span><b>' + rp(saldoTot) + '</b></div><p class="note">Laci tunai di luar modal laci. Sama dengan "Posisi uang saat ini" di Beranda.</p>' : '<div class="empty">—</div>') + '</div>' +
       '</div></div>' +
       '<div class="grid2"><div class="card"><div class="ch"><h2>Perubahan harga bahan</h2><span>awal → akhir bulan</span></div>' +
       (D.harga && D.harga.length ? '<table class="tb sm"><thead><tr><th>Bahan</th><th class="n">Awal</th><th class="n">Akhir</th><th class="n">Rata-rata</th></tr></thead><tbody>' +
         D.harga.map((x) => '<tr><td>' + esc(x.nama) + ' <small>/' + esc(x.satuan) + '</small></td><td class="n">' + rpU(x.awal) + '</td><td class="n">' + rpU(x.akhir) + ' <span class="chg ' + (x.ubah > 0 ? 'dn' : 'up') + '">' + (x.ubah > 0 ? '▲' : '▼') + Math.round(Math.abs(x.ubah)) + '%</span></td><td class="n"><b>' + rpU(x.rata) + '</b></td></tr>').join('') + '</tbody></table>'
         : '<div class="empty">Tidak ada perubahan harga bahan baku bulan ini</div>') + '</div>' +
-      '<div class="card"><div class="ch"><h2>Stok bahan</h2><span>' + (D.stok ? 'nilai ' + rp(D.stok.nilai) : '') + '</span></div>' +
-      (D.stok ? D.stok.items.map((x) => kv(esc(x.bahan), num(x.stok) + ' ' + esc(x.satuan) + ' · ' + rp(x.nilai))).join('') + '<p class="note">Posisi stok per ' + dLabel(D.stok.waktu) + '.</p>'
-        : '<div class="empty">Posisi stok hanya tersedia untuk laporan bulan berjalan.</div>') +
+      '<div class="card"><div class="ch"><h2>Stok bahan</h2></div>' +
+      (D.stok ? '<div class="kv tot"><span>Total nilai bahan baku</span><b>' + rp(D.stok.nilai) + '</b></div>' + kv('Jumlah bahan', D.stok.items.length + ' bahan') + '<p class="note">Rincian semua bahan per kategori di halaman 3. Posisi per ' + dLabel(D.stok.waktu) + '.</p>'
+        : '<div class="empty">Data stok belum tersedia.</div>') +
       kv('Selisih stok opname', r.opnameAda ? rp(r.selisihStok) : 'belum diisi', r.selisihStok < 0 ? 'dn' : '') + '</div></div>' +
       '<div class="card notes"><div class="ch"><h2>Catatan owner</h2></div><div class="lines"></div></div>' +
       '<footer>Dibuat otomatis oleh aplikasi ' + cafe + ' · ' + dibuat + ' · halaman 2/2</footer></section>';
 
-    return '<div class="rpt">' + page1 + page2 + '</div>';
+    // halaman 3: semua bahan baku per kategori, subtotal & total nilai
+    let page3 = '';
+    if (D.stok && D.stok.items.length) {
+      const g = {}; D.stok.items.forEach((x) => { (g[x.kategori || 'Lainnya'] = g[x.kategori || 'Lainnya'] || []).push(x); });
+      const ks = Object.keys(g).sort((a, b) => (a === 'Lainnya') - (b === 'Lainnya') || a.localeCompare(b, 'id'));
+      page3 = '<section class="page"><div class="card"><div class="ch"><h2>Stok bahan baku</h2><span>posisi ' + (D.stok.akhirBulan ? 'akhir bulan, ' : '') + dLabel(D.stok.waktu) + '</span></div>' +
+        '<div class="stk">' + ks.map((k) => { const sub = g[k].reduce((a, x) => a + x.nilai, 0);
+          return '<div class="stk-g"><div class="stk-h"><b>' + esc(k) + '</b><b>' + rp(sub) + '</b></div>' + g[k].sort((a, b) => a.bahan.localeCompare(b.bahan, 'id')).map((x) =>
+            '<div class="stk-r' + (x.stok < 0 ? ' dn' : '') + '"><span>' + esc(x.bahan) + '</span><span>' + (x.stok < 0 ? '−' : '') + num(Math.abs(x.stok)) + ' ' + esc(x.satuan) + '</span><span>' + rp(x.nilai) + '</span></div>').join('') + '</div>'; }).join('') + '</div>' +
+        '<div class="kv tot" style="margin-top:8px"><span>Total nilai bahan baku</span><b>' + rp(D.stok.nilai) + '</b></div>' +
+        '<p class="note">Nilai = sisa stok × harga rata-rata bahan' + (D.stok.akhirBulan ? ' saat ini' : '') + '. Stok minus (merah) tidak dihitung nilainya; cek resep atau isi stok opname.</p></div>' +
+        '<footer>' + cafe + ' · Laporan ' + mLabel(D.month) + ' · halaman 3/3</footer></section>';
+    }
+    if (page3) { page1 = page1.replace('halaman 1/2', 'halaman 1/3'); page2 = page2.replace('halaman 2/2', 'halaman 2/3'); }
+    return '<div class="rpt">' + page1 + page2 + page3 + '</div>';
   }
   window.KasLaporan = { build: build, monthLabel: mLabel };
 })();

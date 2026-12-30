@@ -855,3 +855,16 @@ body.fx1 #kopi i:nth-of-type(2) { animation-delay: .6s; } body.fx1 #kopi i:nth-o
 .ulang { font-size: 11px; color: #b45309; margin-top: 3px; line-height: 1.35; }
 .as-in.one { grid-template-columns: 1fr; }
 .pill.habis { background: #fee2e2; color: #b91c1c; }
+/* laporan PDF: saldo rinci & stok semua bahan */
+.rpt .kv.sub span, .rpt .kv.sub b { font-size: 9.5px; color: #4B6560; font-weight: 500; }
+.rpt .kv.sub { padding-left: 8px; }
+.rpt .stk { column-count: 2; column-gap: 16px; }
+.rpt .stk-g { break-inside: avoid; margin-bottom: 8px; }
+.rpt .stk-h { display: flex; justify-content: space-between; border-bottom: 1.5px solid #06413D; padding: 3px 0; font-size: 10px; }
+.rpt .stk-r { display: grid; grid-template-columns: 1fr auto 70px; gap: 6px; padding: 2.5px 0; border-bottom: 1px dashed #DDE3D6; font-size: 9.5px; }
+.rpt .stk-r span:nth-child(2), .rpt .stk-r span:nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; }
+.rpt .stk-r.dn span { color: #C2412D; }
+.lb-card { width: 100%; margin-top: 10px; text-align: left; }
+.saldo-tot { margin-top: 10px; padding: 8px 16px; }
+.saldo-tot .st-r { display: flex; justify-content: space-between; padding: 6px 0; font-size: 13.5px; }
+.saldo-tot .st-r.tot { border-top: 1px solid var(--line); font-weight: 700; }
